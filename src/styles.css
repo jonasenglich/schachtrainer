@@ -75,7 +75,8 @@ body { font-family: system-ui, -apple-system, sans-serif; }
 }
 .sq.hl-correct { background: #7bd88f; }
 .sq.hl-wrong { background: #f28b82; }
-.sq.hl-correct, .sq.hl-wrong { color: #1c1c1c; text-shadow: none; }
+.sq.hl-correct, .sq.hl-wrong { color: #1c1c1c; }
+.sq.hl-correct .sq-label, .sq.hl-wrong .sq-label { text-shadow: none; }
 
 /* ---------- Bildschirme ---------- */
 body {

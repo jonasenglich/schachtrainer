@@ -21,7 +21,6 @@ afterEach(() => {
 
 test('find drill: tapping the asked square increases score', () => {
   const { root } = setup('find');
-  vi.spyOn(Math, 'random').mockReturnValue(0);
   q(root, '[data-action="start-untimed"]').click();
   const asked = q(root, '[data-testid="target"]').textContent!;
   expect(asked).toMatch(/^[A-H][1-8]$/);
@@ -146,6 +145,7 @@ test('"Übe noch" lists only this session’s misses', () => {
   const s2 = drillScreen(() => {}, { mode: 'find' });
   root.replaceChildren();
   s2.mount(root);
+  vi.spyOn(Math, 'random').mockReturnValue(0);
   q(root, '[data-action="start-untimed"]').click();
   const asked = q(root, '[data-testid="target"]').textContent!;
   tap(root, wrongSquare(asked.toLowerCase()));
