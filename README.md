@@ -1,0 +1,29 @@
+# Schachtrainer
+
+Ein Schachtrainer fürs iPhone. Stufe 1: ein Brett mit großer Feldbeschriftung (a1–h8) und zwei Übungen – „Feld finden“ und „Feld benennen“, um die Koordinaten zu lernen.
+
+Geplant: KI-Analyse mit Erklärungen zu jedem Zug, Eröffnungen, Spiele gegen die KI und Aufgaben.
+
+**App öffnen:** https://jonasenglich.github.io/schachtrainer/
+
+## Zum Home-Bildschirm hinzufügen (iPhone, Safari)
+
+1. Link oben in Safari öffnen.
+2. Teilen-Symbol antippen.
+3. „Zum Home-Bildschirm“ wählen.
+
+Danach startet die App wie eine normale App, auch ohne Internet.
+
+## Entwicklung
+
+```sh
+npm install
+npm run dev     # Entwicklungsserver
+npm test        # Tests
+npm run build   # Produktionsbuild nach dist/
+```
+
+## Lizenzen
+
+- Der Code steht unter der GPL-3.0-or-later (siehe [LICENSE](LICENSE)).
+- Die Schachfiguren (`public/pieces/`, Satz „cburnett“) stammen aus [lichess-org/lila](https://github.com/lichess-org/lila) und stehen unter GPL-2.0-or-later. Details: [public/pieces/README.md](public/pieces/README.md).
