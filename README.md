@@ -1,6 +1,6 @@
 # Schachtrainer
 
-Ein Schachtrainer fürs iPhone. Stufe 1: ein Brett mit großer Feldbeschriftung (a1–h8) und zwei Übungen – „Feld finden“ und „Feld benennen“, um die Koordinaten zu lernen.
+Ein Schachtrainer fürs iPhone. Stufe 1: ein Brett mit großer Feldbeschriftung (A1–H8) und zwei Übungen – „Feld finden“ und „Feld benennen“, um die Koordinaten zu lernen.
 
 Geplant: KI-Analyse mit Erklärungen zu jedem Zug, Eröffnungen, Spiele gegen die KI und Aufgaben.
 
@@ -12,7 +12,7 @@ Geplant: KI-Analyse mit Erklärungen zu jedem Zug, Eröffnungen, Spiele gegen di
 2. Teilen-Symbol antippen.
 3. „Zum Home-Bildschirm“ wählen.
 
-Danach startet die App wie eine normale App, auch ohne Internet.
+Danach startet die App wie eine normale App. Damit sie auch ohne Internet funktioniert, muss sie einmal vom Home-Bildschirm aus geöffnet werden, solange du online bist (iOS speichert Daten von Home-Bildschirm-Apps getrennt von Safari).
 
 ## Entwicklung
 

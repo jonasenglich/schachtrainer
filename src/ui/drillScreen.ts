@@ -166,7 +166,7 @@ export function drillScreen(go: Go, params: { mode: DrillMode }): Screen {
     board?.destroy();
     board = null;
     const key = bestKey(state.cfg);
-    const record = saveBestIfHigher(key, state.score);
+    const record = state.cfg.timed ? saveBestIfHigher(key, state.score) : false;
     const weak = Object.entries(state.stats)
       .map(([sq, st]) => [sq, (st?.misses ?? 0) - (before[sq] ?? 0)] as const)
       .filter(([, n]) => n > 0)
@@ -178,8 +178,10 @@ export function drillScreen(go: Go, params: { mode: DrillMode }): Screen {
     const menu = h('button', { class: 'btn', type: 'button', 'data-action': 'menu-result' }, 'Menü');
     menu.addEventListener('click', () => go('home'));
     setScreen(root, 'result', h('div', { class: 'result', 'data-testid': 'result' },
-      h('h2', {}, `Ergebnis: ${state.score} von ${state.attempts}`),
-      h('p', {}, `Bestwert: ${loadBest(key)}`),
+      state.cfg.timed
+        ? h('h2', {}, `Ergebnis: ${state.score} von ${state.attempts}`)
+        : h('h2', {}, `${state.score} von ${state.attempts} richtig`),
+      state.cfg.timed ? h('p', {}, `Bestwert: ${loadBest(key)}`) : '',
       record ? h('p', { class: 'record' }, 'Neuer Rekord!') : '',
       weak.length ? h('p', {}, `Übe noch: ${weak.join(', ')}`) : '',
       h('div', { class: 'controls' }, again, menu)));

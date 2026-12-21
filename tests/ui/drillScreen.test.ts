@@ -14,10 +14,14 @@ const q = (root: HTMLElement, sel: string) => root.querySelector<HTMLElement>(se
 const tap = (root: HTMLElement, sq: string) =>
   q(root, `[data-square="${sq}"]`).dispatchEvent(new Event('pointerup', { bubbles: true }));
 
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
 
 test('find drill: tapping the asked square increases score', () => {
   const { root } = setup('find');
+  vi.spyOn(Math, 'random').mockReturnValue(0);
   q(root, '[data-action="start-untimed"]').click();
   const asked = q(root, '[data-testid="target"]').textContent!;
   expect(asked).toMatch(/^[A-H][1-8]$/);
@@ -149,4 +153,16 @@ test('"Übe noch" lists only this session’s misses', () => {
   const text = q(root, '[data-testid="result"]').textContent!;
   expect(text).toContain(`Übe noch: ${asked}`);
   expect(text).not.toContain('H8');
+});
+
+test('untimed result shows accuracy, no record/best', () => {
+  const { root } = setup('find');
+  q(root, '[data-action="start-untimed"]').click();
+  const asked = q(root, '[data-testid="target"]').textContent!;
+  tap(root, asked.toLowerCase());
+  q(root, '[data-action="end"]').click();
+  const text = q(root, '[data-testid="result"]').textContent!;
+  expect(text).toContain('richtig');
+  expect(text).not.toContain('Rekord');
+  expect(text).not.toContain('Bestwert');
 });
