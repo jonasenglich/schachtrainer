@@ -57,7 +57,7 @@ export function drillScreen(go: Go, params: { mode: DrillMode }): Screen {
   /** Ersetzt den Inhalt des Bildschirms; behält Wurzel-Element, damit data-target erhalten bleibt. */
   function setScreen(root: HTMLElement, phase: string, ...content: (Node | string)[]): void {
     if (!el) {
-      el = h('div', { class: 'screen drill' });
+      el = h('div', { class: 'screen drill', 'data-mode': mode });
       root.append(el);
     }
     el.dataset.phase = phase;

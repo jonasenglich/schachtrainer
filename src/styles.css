@@ -8,6 +8,21 @@ body { font-family: system-ui, -apple-system, sans-serif; }
   --board-size: min(100vw, calc(100dvh - var(--chrome-height)));
 }
 
+.screen.board-screen, .drill[data-mode="find"] {
+  --chrome-height: calc(160px + env(safe-area-inset-top) + env(safe-area-inset-bottom));
+  --board-size: min(100vw, calc(100dvh - var(--chrome-height)));
+}
+.drill[data-mode="name"] {
+  --chrome-height: calc(330px + env(safe-area-inset-top) + env(safe-area-inset-bottom));
+  --board-size: min(100vw, calc(100dvh - var(--chrome-height)));
+}
+.screen.analysis {
+  --chrome-height: calc(300px + env(safe-area-inset-top) + env(safe-area-inset-bottom));
+  --board-size: min(100vw, calc(100dvh - var(--chrome-height)));
+}
+
+.notice { padding: 8px 12px; background: #fde8e8; color: #7a1f1f; text-align: center; }
+
 .board {
   --sq: calc(var(--board-size) / 8);
   width: var(--board-size);

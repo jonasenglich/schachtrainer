@@ -1,4 +1,4 @@
-import type { Orientation } from './board/board';
+import type { Orientation } from './core/types';
 import { loadJson, saveJson } from './storage/store';
 
 export type ExplainLevel = 'einsteiger' | 'fortgeschritten' | 'stark';

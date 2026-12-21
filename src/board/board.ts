@@ -1,7 +1,7 @@
 import { ALL_SQUARES, isLightSquare, squareAt, squareLabel, type Square } from '../core/squares';
 import type { PieceCode, Placement } from '../core/fen';
-
-export type Orientation = 'white' | 'black';
+import type { Orientation } from '../core/types';
+export type { Orientation } from '../core/types';
 export type HighlightKind = 'selected' | 'correct' | 'wrong' | 'target';
 
 export interface BoardOptions {

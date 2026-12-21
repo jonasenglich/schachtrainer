@@ -12,5 +12,16 @@ const router = createRouter(app, {
   board: (go) => boardScreen(go),
   drill: (go, params) => drillScreen(go, (params as { mode: DrillMode }) ?? { mode: 'find' }),
   settings: (go) => settingsScreen(go),
+  // Platzhalter bis Task 7
+  analysis: (go) => {
+    const el = document.createElement('div');
+    el.className = 'screen analysis';
+    const back = document.createElement('button');
+    back.textContent = '‹ Menü';
+    back.addEventListener('click', () => go('home'));
+    el.append(back, document.createElement('p'));
+    el.lastElementChild!.textContent = 'Analyse kommt gleich';
+    return { mount: (r) => r.append(el), unmount: () => el.remove() };
+  },
 });
 router.go('home');

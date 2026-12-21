@@ -11,7 +11,7 @@ test('router mounts and unmounts screens', () => {
   const log: string[] = [];
   const root = document.createElement('div');
   const mk = (n: string) => () => fake(n, log);
-  const screens = { home: mk('home'), board: mk('board'), drill: mk('drill'), settings: mk('settings') } as Record<ScreenName, () => Screen>;
+  const screens = { home: mk('home'), board: mk('board'), drill: mk('drill'), settings: mk('settings'), analysis: mk('analysis') } as Record<ScreenName, () => Screen>;
   const router = createRouter(root, screens);
   router.go('home');
   expect(router.current()).toBe('home');
@@ -26,9 +26,36 @@ test('router passes go and params to the factory', () => {
   let seen: unknown;
   const noop = () => ({ mount() {}, unmount() {} });
   const router = createRouter(root, {
-    home: noop, board: noop, settings: noop,
+    home: noop, board: noop, settings: noop, analysis: noop,
     drill: (go, params) => { seen = params; expect(typeof go).toBe('function'); return noop(); },
   });
   router.go('drill', { mode: 'name' });
   expect(seen).toEqual({ mode: 'name' });
+});
+
+const NOTICE = 'Das hat nicht geklappt. Bitte nochmal versuchen.';
+const okScreen = (): Screen => ({ mount(r) { r.append(Object.assign(document.createElement('p'), { textContent: 'ok' })); }, unmount() {} });
+const allOk = () => ({ home: okScreen, board: okScreen, drill: okScreen, settings: okScreen, analysis: okScreen });
+
+test('router > falls back to home when a screen throws', () => {
+  const root = document.createElement('div');
+  const router = createRouter(root, { ...allOk(), board: () => { throw new Error('boom'); } });
+  router.go('board');
+  expect(router.current()).toBe('home');
+  expect(root.querySelector('.notice')?.textContent).toBe(NOTICE);
+});
+
+test('router > falls back to home when mount throws', () => {
+  const root = document.createElement('div');
+  const bad = (): Screen => ({ mount() { throw new Error('boom'); }, unmount() {} });
+  const router = createRouter(root, { ...allOk(), drill: bad });
+  router.go('drill');
+  expect(router.current()).toBe('home');
+  expect(root.querySelector('.notice')?.textContent).toBe(NOTICE);
+});
+
+test('router > rethrows when home itself throws', () => {
+  const root = document.createElement('div');
+  const router = createRouter(root, { ...allOk(), home: () => { throw new Error('boom'); } });
+  expect(() => router.go('home')).toThrow('boom');
 });

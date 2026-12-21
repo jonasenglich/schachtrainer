@@ -1,4 +1,4 @@
-import type { Orientation } from '../board/board';
+import type { Orientation } from '../core/types';
 import { ALL_SQUARES, type Square } from '../core/squares';
 import { loadJson, saveJson } from '../storage/store';
 

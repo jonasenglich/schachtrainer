@@ -1,4 +1,4 @@
-export type ScreenName = 'home' | 'board' | 'drill' | 'settings';
+export type ScreenName = 'home' | 'board' | 'drill' | 'settings' | 'analysis';
 
 export interface Screen {
   mount(root: HTMLElement): void;
@@ -17,10 +17,24 @@ export function createRouter(
 
   const go: Go = (n, params) => {
     active?.unmount();
+    active = null;
     root.replaceChildren();
     currentName = n;
-    active = screens[n](go, params);
-    active.mount(root);
+    try {
+      const screen = screens[n](go, params);
+      active = screen;
+      screen.mount(root);
+    } catch (err) {
+      if (n === 'home') throw err;
+      console.error(err);
+      active = null;
+      root.replaceChildren();
+      go('home');
+      const notice = document.createElement('div');
+      notice.className = 'notice';
+      notice.textContent = 'Das hat nicht geklappt. Bitte nochmal versuchen.';
+      root.prepend(notice);
+    }
   };
 
   return { go, current: () => currentName };
