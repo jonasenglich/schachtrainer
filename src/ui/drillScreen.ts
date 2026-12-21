@@ -34,7 +34,8 @@ export function drillScreen(go: Go, params: { mode: DrillMode }): Screen {
     board?.destroy();
     board = null;
     const s = loadSettings();
-    let labels = s.showLabels;
+    // Im Benennen-Modus verraten Beschriftungen die Antwort: dort standardmäßig aus.
+    let labels = mode === 'name' ? false : s.showLabels;
     let orientation: Orientation = s.orientation;
     const startBtn = (action: string, text: string, timed: boolean) => {
       const b = h('button', { class: 'tile', type: 'button', 'data-action': action }, h('strong', {}, text));
@@ -66,6 +67,7 @@ export function drillScreen(go: Go, params: { mode: DrillMode }): Screen {
 
   function play(root: HTMLElement, cfg: DrillState['cfg']): void {
     const state = startDrill(cfg, loadDrillStats(mode));
+    const missesBefore = Object.fromEntries(Object.entries(state.stats).map(([sq, st]) => [sq, st?.misses ?? 0]));
     let remaining = TIMED_SECONDS;
     let file: string | null = null;
     let rank: string | null = null;
@@ -108,7 +110,7 @@ export function drillScreen(go: Go, params: { mode: DrillMode }): Screen {
         h('div', { class: 'keyrow' }, ...RANK_KEYS.map((k) => key(k, false)))));
     }
     const end = h('button', { class: 'btn', type: 'button', 'data-action': 'end' }, 'Beenden');
-    end.addEventListener('click', () => showResult(root, state));
+    end.addEventListener('click', () => showResult(root, state, missesBefore));
     el!.append(h('div', { class: 'controls' }, cont, end));
 
     const refresh = () => {
@@ -122,7 +124,7 @@ export function drillScreen(go: Go, params: { mode: DrillMode }): Screen {
       file = rank = null;
       el!.dataset.target = state.target;
       if (mode === 'find') target.textContent = squareLabel(state.target);
-      else { target.textContent = 'Wie heißt dieses Feld?'; board!.highlight(state.target, 'target'); renderInput(); }
+      else { target.textContent = 'Welches Feld?'; board!.highlight(state.target, 'target'); renderInput(); }
       refresh();
     };
     const advance = () => { next(state); show(); };
@@ -151,13 +153,13 @@ export function drillScreen(go: Go, params: { mode: DrillMode }): Screen {
       ticker = setInterval(() => {
         remaining--;
         refresh();
-        if (remaining <= 0) showResult(root, state);
+        if (remaining <= 0) showResult(root, state, missesBefore);
       }, 1000);
     }
     show();
   }
 
-  function showResult(root: HTMLElement, state: DrillState): void {
+  function showResult(root: HTMLElement, state: DrillState, before: Record<string, number>): void {
     clearTimers();
     finish(state);
     saveDrillStats(mode, state.stats);
@@ -166,8 +168,9 @@ export function drillScreen(go: Go, params: { mode: DrillMode }): Screen {
     const key = bestKey(state.cfg);
     const record = saveBestIfHigher(key, state.score);
     const weak = Object.entries(state.stats)
-      .filter(([, st]) => st && st.misses > 0)
-      .sort((a, b) => b[1]!.misses - a[1]!.misses)
+      .map(([sq, st]) => [sq, (st?.misses ?? 0) - (before[sq] ?? 0)] as const)
+      .filter(([, n]) => n > 0)
+      .sort((a, b) => b[1] - a[1])
       .slice(0, 5)
       .map(([sq]) => squareLabel(sq as Square));
     const again = h('button', { class: 'btn', type: 'button', 'data-action': 'again' }, 'Nochmal');

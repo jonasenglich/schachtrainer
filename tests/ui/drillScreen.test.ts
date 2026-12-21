@@ -69,3 +69,84 @@ test('timed drill ends after 30 s and shows result', () => {
   expect(result).toBeTruthy();
   expect(result.textContent).toContain('Neuer Rekord!');
 });
+
+const wrongSquare = (asked: string) => (asked === 'a1' ? 'a2' : 'a1');
+const scoreOf = (root: HTMLElement) => q(root, '[data-testid="score"]').textContent;
+
+test('correct answer locks input during feedback', () => {
+  const { root } = setup('find');
+  q(root, '[data-action="start-untimed"]').click();
+  const asked = q(root, '[data-testid="target"]').textContent!.toLowerCase();
+  tap(root, asked);
+  tap(root, asked);
+  tap(root, wrongSquare(asked));
+  expect(scoreOf(root)).toContain('1');
+  expect(scoreOf(root)).not.toContain('2');
+});
+
+test('name drill: double key tap during feedback counts once', () => {
+  const { root } = setup('name');
+  q(root, '[data-action="start-untimed"]').click();
+  const t = q(root, '[data-target]').dataset.target!.toUpperCase();
+  q(root, `[data-key="${t[0]}"]`).click();
+  q(root, `[data-key="${t[1]}"]`).click();
+  q(root, `[data-key="${t[0]}"]`).click();
+  q(root, `[data-key="${t[1]}"]`).click();
+  expect(scoreOf(root)).toContain('1');
+  expect(scoreOf(root)).not.toContain('2');
+});
+
+test('unmount during feedback: advancing the clock does nothing', () => {
+  const { root, s } = setup('find');
+  q(root, '[data-action="start-untimed"]').click();
+  tap(root, q(root, '[data-testid="target"]').textContent!.toLowerCase());
+  s.unmount();
+  expect(() => vi.advanceTimersByTime(2000)).not.toThrow();
+  expect(root.children.length).toBe(0);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test('unmount during a timed run: no result appears', () => {
+  const { root, s } = setup('find');
+  q(root, '[data-action="start-timed"]').click();
+  s.unmount();
+  vi.advanceTimersByTime(30_000);
+  expect(root.querySelector('[data-testid="result"]')).toBeNull();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test('after the timed result, more time changes nothing', () => {
+  const { root } = setup('find');
+  q(root, '[data-action="start-timed"]').click();
+  tap(root, q(root, '[data-testid="target"]').textContent!.toLowerCase());
+  vi.advanceTimersByTime(30_000);
+  const before = q(root, '[data-testid="result"]').textContent;
+  vi.advanceTimersByTime(60_000);
+  expect(q(root, '[data-testid="result"]').textContent).toBe(before);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test('name mode: labels default to off, find mode follows settings', () => {
+  const n = setup('name');
+  expect(q(n.root, '[data-action="toggle-labels"]').getAttribute('aria-pressed')).toBe('false');
+  q(n.root, '[data-action="start-untimed"]').click();
+  expect(q(n.root, '.board').classList.contains('no-labels')).toBe(true);
+  n.s.unmount();
+  const f = setup('find');
+  expect(q(f.root, '[data-action="toggle-labels"]').getAttribute('aria-pressed')).toBe('true');
+});
+
+test('"Übe noch" lists only this session’s misses', () => {
+  const { root } = setup('find');
+  localStorage.setItem('schach.drill.stats.find', JSON.stringify({ h8: { hits: 0, misses: 9 } }));
+  const s2 = drillScreen(() => {}, { mode: 'find' });
+  root.replaceChildren();
+  s2.mount(root);
+  q(root, '[data-action="start-untimed"]').click();
+  const asked = q(root, '[data-testid="target"]').textContent!;
+  tap(root, wrongSquare(asked.toLowerCase()));
+  q(root, '[data-action="end"]').click();
+  const text = q(root, '[data-testid="result"]').textContent!;
+  expect(text).toContain(`Übe noch: ${asked}`);
+  expect(text).not.toContain('H8');
+});

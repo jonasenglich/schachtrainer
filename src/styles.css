@@ -152,11 +152,13 @@ button { font: inherit; touch-action: manipulation; }
   justify-content: space-between;
   gap: 8px;
   font-size: 18px;
+  white-space: nowrap;
 }
 .target { font-size: 28px; font-weight: 800; }
 .task-label { font-size: 18px; }
 .task-label .target { margin-left: 4px; }
-.score, .clock { font-weight: 700; }
+.score, .clock { font-weight: 700; white-space: nowrap; flex: none; }
+.target { white-space: nowrap; }
 .feedback { height: 32px; display: flex; align-items: center; font-weight: 700; }
 .controls, .choice {
   width: 100%;
