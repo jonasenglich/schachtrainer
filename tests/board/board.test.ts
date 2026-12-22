@@ -46,8 +46,8 @@ test('highlight and clear', () => {
 });
 
 // ---------- Stufe 2: Punkte, Pfeile, Ziehen ----------
-const ptr = (type: string, x = 0, y = 0) =>
-  new MouseEvent(type, { bubbles: true, clientX: x, clientY: y });
+const ptr = (type: string, x = 0, y = 0, pointerId = 1) =>
+  Object.assign(new MouseEvent(type, { bubbles: true, clientX: x, clientY: y }), { pointerId });
 
 test('setDots draws dots on empty and rings on occupied squares, [] clears', () => {
   const c = document.createElement('div');
@@ -168,4 +168,42 @@ describe('drag', () => {
     expect(drags).toEqual([]);
     expect(taps).toEqual([]);
   });
+});
+
+test('lastmove survives selected/clear(selected) and re-render', () => {
+  const c = document.createElement('div');
+  const b = createBoard(c, { orientation: 'white', showLabels: true, placement: placementFromFen(START_FEN) });
+  b.highlight('e2', 'lastmove'); b.highlight('e4', 'lastmove');
+  b.highlight('e2', 'selected');
+  expect(sqEl(c, 'e2').classList.contains('hl-lastmove')).toBe(true);
+  expect(sqEl(c, 'e2').classList.contains('hl-selected')).toBe(true);
+  b.clearHighlights('selected');
+  expect(sqEl(c, 'e2').classList.contains('hl-selected')).toBe(false);
+  expect(sqEl(c, 'e2').classList.contains('hl-lastmove')).toBe(true);
+  expect(sqEl(c, 'e4').classList.contains('hl-lastmove')).toBe(true);
+  b.setOrientation('black');
+  expect(sqEl(c, 'e4').classList.contains('hl-lastmove')).toBe(true);
+  b.clearHighlights();
+  expect(c.querySelector('[class*="hl-"]')).toBeNull();
+});
+
+test('second pointer is ignored during a drag', () => {
+  const c = document.createElement('div');
+  const taps: string[] = []; const drags: string[] = [];
+  createBoard(c, { orientation: 'white', showLabels: true, placement: placementFromFen(START_FEN),
+    onSquareTap: (s) => taps.push(s), onDragMove: (f, t) => drags.push(f + t), canDrag: () => true });
+  const e2 = sqEl(c, 'e2'); const e4 = sqEl(c, 'e4'); const d4 = sqEl(c, 'd4');
+  const orig = document.elementFromPoint;
+  document.elementFromPoint = vi.fn(() => e4);
+  e2.dispatchEvent(ptr('pointerdown', 100, 100, 1));
+  e2.dispatchEvent(ptr('pointermove', 100, 60, 1));
+  d4.dispatchEvent(ptr('pointerdown', 10, 10, 2));
+  d4.dispatchEvent(ptr('pointermove', 10, 50, 2));
+  d4.dispatchEvent(ptr('pointerup', 10, 50, 2));
+  d4.dispatchEvent(ptr('pointercancel', 10, 50, 2));
+  expect(drags).toEqual([]); expect(taps).toEqual([]);
+  expect(document.querySelector('img.drag-ghost')).not.toBeNull();
+  e2.dispatchEvent(ptr('pointerup', 100, 60, 1));
+  expect(drags).toEqual(['e2e4']); expect(taps).toEqual([]);
+  document.elementFromPoint = orig;
 });

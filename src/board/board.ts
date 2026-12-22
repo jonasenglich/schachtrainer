@@ -20,7 +20,8 @@ export interface Board {
   setLabels(on: boolean): void;
   setPlacement(p: Placement): void;
   highlight(sq: Square, kind: HighlightKind): void;
-  clearHighlights(): void;
+  /** Ohne Argument alles, sonst nur die genannte Art. */
+  clearHighlights(kind?: HighlightKind): void;
   setDots(squares: Square[]): void;
   setArrows(arrows: BoardArrow[]): void;
   destroy(): void;
@@ -55,7 +56,9 @@ function displayOrder(o: Orientation): Square[] {
 export function createBoard(container: HTMLElement, opts: BoardOptions): Board {
   let orientation = opts.orientation;
   let placement: Placement = opts.placement ?? {};
+  // 'lastmove' liegt als eigene Ebene neben der übrigen Hervorhebung (eine Art je Feld).
   const highlights = new Map<Square, HighlightKind>();
+  const lastmoves = new Set<Square>();
   let dots: Square[] = [];
   let arrows: BoardArrow[] = [];
   const SVG = 'http://www.w3.org/2000/svg';
@@ -90,6 +93,7 @@ export function createBoard(container: HTMLElement, opts: BoardOptions): Board {
 
       const kind = highlights.get(sq);
       if (kind) cell.classList.add(`hl-${kind}`);
+      if (lastmoves.has(sq)) cell.classList.add('hl-lastmove');
       if (dots.includes(sq)) {
         const dot = document.createElement('span');
         dot.className = code ? 'dot capture' : 'dot';
@@ -167,13 +171,13 @@ export function createBoard(container: HTMLElement, opts: BoardOptions): Board {
     const cell = cellOf(e.target);
     const sq = cell?.dataset.square as Square | undefined;
     if (!cell || !sq || !placement[sq] || !opts.canDrag?.(sq)) return;
-    endDrag();
+    if (drag?.active) return;
     drag = { from: sq, pointerId: pe.pointerId, startX: pe.clientX, startY: pe.clientY, active: false, ghost: null };
   };
 
   const onPointerMove = (e: Event): void => {
     const pe = e as PointerEvent;
-    if (!drag) return;
+    if (!drag || pe.pointerId !== drag.pointerId) return;
     if (!drag.active) {
       if (Math.hypot(pe.clientX - drag.startX, pe.clientY - drag.startY) < DRAG_THRESHOLD) return;
       drag.active = true;
@@ -202,6 +206,7 @@ export function createBoard(container: HTMLElement, opts: BoardOptions): Board {
 
   const onPointerUp = (e: Event): void => {
     const pe = e as PointerEvent;
+    if (drag && pe.pointerId !== drag.pointerId) return;
     if (drag?.active) {
       const from = drag.from;
       const target = cellOf(document.elementFromPoint(pe.clientX, pe.clientY));
@@ -215,7 +220,10 @@ export function createBoard(container: HTMLElement, opts: BoardOptions): Board {
     if (cell?.dataset.square) opts.onSquareTap?.(cell.dataset.square as Square);
   };
 
-  const onPointerCancel = (): void => endDrag();
+  const onPointerCancel = (e: Event): void => {
+    if (drag && (e as PointerEvent).pointerId !== drag.pointerId) return;
+    endDrag();
+  };
 
   el.addEventListener('pointerdown', onPointerDown);
   el.addEventListener('pointermove', onPointerMove);
@@ -240,15 +248,26 @@ export function createBoard(container: HTMLElement, opts: BoardOptions): Board {
     },
     highlight(sq, kind) {
       const cell = el.querySelector(`[data-square="${sq}"]`);
+      if (kind === 'lastmove') {
+        lastmoves.add(sq);
+        cell?.classList.add('hl-lastmove');
+        return;
+      }
       const old = highlights.get(sq);
       if (old) cell?.classList.remove(`hl-${old}`);
       highlights.set(sq, kind);
       cell?.classList.add(`hl-${kind}`);
     },
-    clearHighlights() {
-      highlights.clear();
-      for (const cell of el.querySelectorAll('.sq')) {
-        cell.classList.remove(...[...cell.classList].filter((c) => c.startsWith('hl-')));
+    clearHighlights(kind) {
+      if (!kind || kind === 'lastmove') lastmoves.clear();
+      for (const [sq, k] of [...highlights]) if (!kind || k === kind) highlights.delete(sq);
+      for (const cell of el.querySelectorAll<HTMLElement>('.sq')) {
+        const sq = cell.dataset.square as Square;
+        for (const c of [...cell.classList].filter((c) => c.startsWith('hl-'))) {
+          const k = c.slice(3);
+          const keep = k === 'lastmove' ? lastmoves.has(sq) : highlights.get(sq) === k;
+          if (!keep) cell.classList.remove(c);
+        }
       }
     },
     setDots(squares) {

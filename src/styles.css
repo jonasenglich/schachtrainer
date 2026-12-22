@@ -30,7 +30,7 @@ body { font-family: system-ui, -apple-system, sans-serif; }
   display: grid;
   grid-template-columns: repeat(8, 1fr);
   grid-template-rows: repeat(8, 1fr);
-  touch-action: manipulation;
+  touch-action: none;
   user-select: none;
   -webkit-user-select: none;
   -webkit-tap-highlight-color: transparent;
@@ -53,6 +53,8 @@ body { font-family: system-ui, -apple-system, sans-serif; }
   line-height: 1;
   opacity: 1;
   pointer-events: none;
+  position: relative;
+  z-index: 2;
 }
 
 /* Besetztes Feld: Beschriftung rechts unten, kleiner, volle Deckkraft */
@@ -215,7 +217,6 @@ button { font: inherit; touch-action: manipulation; }
 
 /* ---------- Stufe 2: Ziehen, Punkte, Pfeile, Umwandlung ---------- */
 .board { position: relative; }
-.board.dragging { touch-action: none; }
 .sq.hl-lastmove { background-image: linear-gradient(rgba(245, 220, 60, .5), rgba(245, 220, 60, .5)); }
 .sq.drag-from .piece { opacity: 0.4; }
 .dot {
@@ -228,7 +229,7 @@ button { font: inherit; touch-action: manipulation; }
   border-radius: 50%;
   background: rgba(0, 0, 0, 0.35);
   pointer-events: none;
-  z-index: 3;
+  z-index: 1; /* unter .sq-label (z-index 2) */
 }
 .dot.capture {
   width: 90%;

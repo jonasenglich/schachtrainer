@@ -23,7 +23,7 @@ export function createMoveInput(o: MoveInputOptions): MoveInput {
 
   function clear(): void {
     selected = null;
-    o.board.clearHighlights();
+    o.board.clearHighlights('selected');
     o.board.setDots([]);
   }
 
@@ -43,7 +43,7 @@ export function createMoveInput(o: MoveInputOptions): MoveInput {
   }
 
   function select(chess: Chess, sq: Square): void {
-    o.board.clearHighlights();
+    o.board.clearHighlights('selected');
     selected = sq;
     o.board.highlight(sq, 'selected');
     o.board.setDots(chess.moves({ square: sq, verbose: true }).map((m) => m.to as Square));

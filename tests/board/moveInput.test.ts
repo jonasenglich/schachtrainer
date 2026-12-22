@@ -4,11 +4,11 @@ import { START_FEN } from '../../src/core/fen';
 import type { Square } from '../../src/core/squares';
 
 function fakeBoard() {
-  const calls = { dots: [] as Square[][], hl: [] as [Square, string][], clears: 0 };
+  const calls = { dots: [] as Square[][], hl: [] as [Square, string][], clears: 0, cleared: [] as (string | undefined)[] };
   const board = {
     setDots: (s: Square[]) => { calls.dots.push(s); },
     highlight: (s: Square, k: string) => { calls.hl.push([s, k]); },
-    clearHighlights: () => { calls.clears++; },
+    clearHighlights: (k?: string) => { calls.clears++; calls.cleared.push(k); },
   } as unknown as Board;
   return { board, calls };
 }
@@ -82,4 +82,12 @@ test('canDrag only for side to move', () => {
   expect(input.canDrag('e2')).toBe(true);
   expect(input.canDrag('e7')).toBe(false);
   expect(input.canDrag('e4')).toBe(false);
+});
+
+test('selection only clears the selected highlight (lastmove survives)', () => {
+  const { input, calls } = make();
+  input.onTap('e2');
+  input.onTap('a5');
+  expect(calls.cleared.length).toBeGreaterThan(0);
+  expect(calls.cleared.every((k) => k === 'selected')).toBe(true);
 });
