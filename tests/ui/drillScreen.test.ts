@@ -129,14 +129,21 @@ test('after the timed result, more time changes nothing', () => {
   expect(vi.getTimerCount()).toBe(0);
 });
 
-test('name mode: labels default to off, find mode follows settings', () => {
+test('name mode: labels default to off', () => {
   const n = setup('name');
   expect(q(n.root, '[data-action="toggle-labels"]').getAttribute('aria-pressed')).toBe('false');
   q(n.root, '[data-action="start-untimed"]').click();
   expect(q(n.root, '.board').classList.contains('no-labels')).toBe(true);
-  n.s.unmount();
-  const f = setup('find');
-  expect(q(f.root, '[data-action="toggle-labels"]').getAttribute('aria-pressed')).toBe('true');
+});
+
+test.each(['start-untimed', 'start-timed'])('find mode never shows labels, even if switched on in the settings (%s)', (start) => {
+  const { root, s } = setup('find');
+  s.unmount();
+  localStorage.setItem('schach.settings', JSON.stringify({ showLabels: true }));
+  drillScreen(() => {}, { mode: 'find' }).mount(root);
+  expect(root.querySelector('[data-action="toggle-labels"]')).toBeNull();
+  q(root, `[data-action="${start}"]`).click();
+  expect(q(root, '.board').classList.contains('no-labels')).toBe(true);
 });
 
 test('"Übe noch" lists only this session’s misses', () => {

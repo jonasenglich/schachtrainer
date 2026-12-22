@@ -34,8 +34,8 @@ export function drillScreen(go: Go, params: { mode: DrillMode }): Screen {
     board?.destroy();
     board = null;
     const s = loadSettings();
-    // Im Benennen-Modus verraten Beschriftungen die Antwort: dort standardmäßig aus.
-    let labels = mode === 'name' ? false : s.showLabels;
+    // Beschriftungen verraten die Antwort: beim Finden immer aus, beim Benennen nur auf Wunsch an.
+    let labels = false;
     let orientation: Orientation = s.orientation;
     const startBtn = (action: string, text: string, timed: boolean) => {
       const b = h('button', { class: 'tile', type: 'button', 'data-action': action }, h('strong', {}, text));
@@ -48,7 +48,7 @@ export function drillScreen(go: Go, params: { mode: DrillMode }): Screen {
     orient.addEventListener('click', () => { orientation = orientation === 'white' ? 'black' : 'white'; renderOrient(); });
     setScreen(root, 'setup',
       h('p', { class: 'intro' }, mode === 'find' ? 'Du siehst einen Feldnamen und tippst das Feld.' : 'Ein Feld leuchtet, du gibst seinen Namen ein.'),
-      toggle('Beschriftung', 'toggle-labels', labels, (v) => { labels = v; }),
+      mode === 'name' ? toggle('Beschriftung', 'toggle-labels', labels, (v) => { labels = v; }) : '',
       orient,
       h('div', { class: 'tiles' }, startBtn('start-untimed', 'Üben (ohne Zeit)', false), startBtn('start-timed', `${TIMED_SECONDS} Sekunden`, true)),
     );
