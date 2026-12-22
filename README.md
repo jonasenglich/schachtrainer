@@ -27,3 +27,4 @@ npm run build   # Produktionsbuild nach dist/
 
 - Der Code steht unter der GPL-3.0-or-later (siehe [LICENSE](LICENSE)).
 - Die Schachfiguren (`public/pieces/`, Satz „cburnett“) stammen aus [lichess-org/lila](https://github.com/lichess-org/lila) und stehen unter GPL-2.0-or-later. Details: [public/pieces/README.md](public/pieces/README.md).
+- Schach-KI: Stockfish 19 (GPL-3.0), https://stockfishchess.org – als WebAssembly-Build aus dem npm-Paket [stockfish](https://github.com/nmrugg/stockfish.js) (`stockfish@19.0.2`). `npm install`, `npm run dev` und `npm run build` kopieren die Dateien nach `public/engine/` (nicht im Repository).
