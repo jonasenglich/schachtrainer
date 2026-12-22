@@ -289,7 +289,7 @@ svg.arrows .arrow.alt polygon { fill: rgba(47, 128, 237, 0.55); }
 .promotion-cancel { margin-top: 12px; width: 100%; background: transparent; border: 1px solid #5b636c; }
 
 /* ---------- Stufe 2: Analyse ----------
-   Feste Zeilenhöhen (ohne Brett): Kopf 44 + Balken 16 + Einschätzung 32 + Linien 132
+   Feste Zeilenhöhen (ohne Brett): Kopf 44 + Balken 16 + Erklärfeld 164 (explain.css)
    + Zugliste 44 + Navigation 44 + Eingabe 44 + Kontext 44 = 400. Das Brett bekommt den Rest. */
 .screen.analysis {
   --chrome-height: calc(400px + env(safe-area-inset-top) + env(safe-area-inset-bottom));
@@ -326,27 +326,25 @@ svg.arrows .arrow.alt polygon { fill: rgba(47, 128, 237, 0.55); }
   background: linear-gradient(to right, #f2f2f2 var(--white, 50%), #0d0f12 var(--white, 50%));
 }
 .evalnum { min-width: 40px; text-align: right; font-size: 13px; line-height: 16px; font-weight: 700; font-variant-numeric: tabular-nums; }
-.info { height: 32px; padding: 0 8px; font-size: 13px; line-height: 16px; }
-.info > div { height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.best-reply { font-weight: 700; color: #9fd48a; }
-.lines { height: 132px; display: flex; flex-direction: column; }
+/* KI-Linien stehen im „Mehr“-Blatt: volle Zugfolge statt „…“ */
+.lines { display: flex; flex-direction: column; }
 .pv-line {
-  height: 44px;
+  min-height: 44px;
   flex: none;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 0 8px;
+  padding: 6px 0;
   border: 0;
-  border-top: 1px solid #2c3238;
+  border-top: 1px solid #3d444c;
   background: transparent;
   color: inherit;
   font-size: 14px;
   text-align: left;
 }
-.pv-line:active { background: #2b3036; }
+.pv-line:active { background: #3d444c; }
 .pv-eval { flex: none; min-width: 44px; font-weight: 700; font-variant-numeric: tabular-nums; }
-.pv-moves { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pv-moves { flex: 1; min-width: 0; }
 .moves-row, .nav, .input-row, .context {
   height: 44px;
   display: flex;

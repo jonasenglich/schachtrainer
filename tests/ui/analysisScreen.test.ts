@@ -1,5 +1,6 @@
 import { Chess } from 'chess.js';
 import { analysisScreen } from '../../src/ui/analysisScreen';
+import type { AnalysisParams } from '../../src/ui/analysisPosition';
 import { START_FEN } from '../../src/core/fen';
 import type { EngineClient, EngineLine } from '../../src/engine/engineClient';
 import { explainMove, suggestMove } from '../../src/explain/explain';
@@ -65,7 +66,7 @@ function fakeEngine(init: 'ok' | 'fail' | 'pending' = 'ok') {
 const sync = (cb: () => void) => cb();
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
-function setup(fake = fakeEngine(), params?: { fen?: string; moves?: string[] }) {
+function setup(fake = fakeEngine(), params?: AnalysisParams) {
   document.body.replaceChildren();
   const root = document.createElement('div');
   document.body.append(root);
@@ -512,5 +513,136 @@ describe('analysisScreen: Erklärungen', () => {
     expect(root.querySelector('.lines')).toBeNull();
     openMore(root);
     expect(q(root, '[role="dialog"]').textContent).toContain('KI-Linien');
+  });
+});
+
+describe('analysisScreen: Aufruf aus anderen Bildschirmen', () => {
+  const firstSquare = (root: HTMLElement) => root.querySelector('.sq')!.getAttribute('data-square');
+
+  test('orientation comes from the params, else from the settings', () => {
+    saveSettings({ ...loadSettings(), orientation: 'black' });
+    expect(firstSquare(setup().root)).toBe('h1');
+    expect(firstSquare(setup(fakeEngine(), { orientation: 'white' }).root)).toBe('a8');
+  });
+
+  test('startAt "start" loads the line but opens the start position', async () => {
+    const { root, fake } = setup(fakeEngine(), { moves: ['e2e4', 'e7e5'], startAt: 'start' });
+    await flush();
+    expect(fake.last().fens).toEqual([START_FEN]);
+    expect(root.querySelectorAll('.mv')).toHaveLength(2);
+    expect(root.querySelector('.mv.current')).toBeNull();
+    q(root, '[data-action="forward"]').click();
+    expect(q(root, '.moves .current').textContent).toContain('E4');
+    q(root, '[data-action="forward"]').click();
+    expect(q(root, '.moves .current').textContent).toContain('E5');
+  });
+});
+
+describe('analysisScreen: Remis durch den Partieverlauf', () => {
+  const shuffle = ['g1f3', 'g8f6', 'f3g1', 'f6g8'];
+  const repetition = ['e2e4', 'e7e5', ...shuffle, ...shuffle];
+
+  test('third occurrence: draw text, no verdict, no best answer', async () => {
+    const { root, fake } = setup(fakeEngine(), { moves: repetition });
+    await flush();
+    expect(panelText(root)).toContain('Remis – dritte Wiederholung');
+    expect(q(root, '[data-testid="eval"]').textContent).toBe('½–½');
+    expect(fake.analyst.focus).not.toHaveBeenCalled();
+    expect(explainMove).not.toHaveBeenCalled();
+    expect(suggestMove).not.toHaveBeenCalled();
+    expect(root.querySelector('[data-testid="best-reply"]')).toBeNull();
+    expect(q(root, '[data-action="engine-move"]')).toHaveProperty('disabled', true);
+  });
+
+  test('no verdict even when both positions are already analysed', async () => {
+    vi.mocked(explainMove).mockReturnValue(explanation());
+    const { root, fake } = setup(fakeEngine(), { moves: repetition });
+    await flush();
+    q(root, '[data-action="back"]').click();
+    const [cur, par] = fake.last().fens;
+    fake.last().done(cur, 12, [line(1, 0, ['f6g8'])]);
+    fake.last().done(par, 12, [line(1, 0, ['f3g1'])]);
+    expect(panelText(root)).toContain('Guter Zug'); // zweites Vorkommen: normale Erklärung
+    q(root, '[data-action="forward"]').click();
+    expect(root.querySelector('.explain-badge')).toBeNull();
+    expect(panelText(root)).toContain('Remis – dritte Wiederholung');
+  });
+
+  test('trying a move after the draw is analysed as usual', async () => {
+    const { root, fake } = setup(fakeEngine(), { moves: repetition });
+    await flush();
+    type(root, 'd4');
+    expect(panelText(root)).not.toContain('Remis');
+    expect(fake.last().fens).toHaveLength(2);
+  });
+
+  test('a side line only counts its own moves', async () => {
+    const { root } = setup(fakeEngine(), { moves: repetition });
+    await flush();
+    q(root, '[data-action="back"]').click();
+    type(root, 'Sd5');
+    expect(panelText(root)).not.toContain('Remis');
+  });
+
+  test('50-move rule: draw text, no verdict; mate on that move still wins', async () => {
+    const { root, fake } = setup(fakeEngine(), { fen: '4k3/8/8/8/8/8/8/R3K3 w - - 99 80' });
+    await flush();
+    type(root, 'Kd2');
+    expect(panelText(root)).toContain('Remis – 50-Züge-Regel');
+    expect(fake.analyst.focus).toHaveBeenCalledTimes(1); // nur die Ausgangsstellung
+    const mate = setup(fakeEngine(), { fen: '4k3/8/4K3/8/8/8/8/R7 w - - 99 80' });
+    await flush();
+    type(mate.root, 'Ta8');
+    expect(panelText(mate.root)).toContain('Schachmatt – Weiß gewinnt');
+  });
+});
+
+describe('analysisScreen: KI neu starten', () => {
+  const restartButton = (root: HTMLElement) => q(root, '[data-action="restart-engine"]') as HTMLButtonElement;
+  /** Erste Engine nach Wunsch, danach immer die zweite. */
+  function twoEngines(first: ReturnType<typeof fakeEngine>) {
+    const second = fakeEngine();
+    let n = 0;
+    return { second, fake: { ...first, create: () => (n++ === 0 ? first : second).create() } };
+  }
+
+  test('restart after a failed start keeps the tree and analyses the current position', async () => {
+    const { second, fake } = twoEngines(fakeEngine('fail'));
+    const { root } = setup(fake);
+    expect(restartButton(root).hidden).toBe(true);
+    await flush();
+    expect(restartButton(root).hidden).toBe(false);
+    type(root, 'e4');
+    type(root, 'e5');
+    restartButton(root).click();
+    expect(panelText(root)).toContain('KI startet');
+    expect(restartButton(root).hidden).toBe(true);
+    await flush();
+    expect(second.last().fens).toEqual([fenAfter('e4', 'e5'), fenAfter('e4')]);
+    expect(root.querySelectorAll('.mv')).toHaveLength(2);
+  });
+
+  test('a late error of the old engine does not hit the new one', async () => {
+    const { second, fake } = twoEngines(fakeEngine());
+    const { root } = setup(fake);
+    await flush();
+    type(root, 'e4');
+    fake.calls[1].reject(new Error('Absturz'));
+    await flush();
+    restartButton(root).click();
+    await flush();
+    fake.calls[0].reject(new Error('Absturz'));
+    await flush();
+    expect(second.engine.dispose).not.toHaveBeenCalled();
+    expect(panelText(root)).not.toContain('KI nicht verfügbar');
+  });
+
+  test('a restart that fails again can be repeated', async () => {
+    const { root } = setup(fakeEngine('fail'));
+    await flush();
+    restartButton(root).click();
+    await flush();
+    expect(panelText(root)).toContain('KI nicht verfügbar');
+    expect(restartButton(root).hidden).toBe(false);
   });
 });

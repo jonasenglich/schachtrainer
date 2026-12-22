@@ -45,7 +45,10 @@ vi.mock('../../src/ui/explainPanel', () => ({
     return {
       el,
       setMessage: (t: string) => { el.textContent = t; },
-      setExplanation: (m: string, e: Explanation) => { el.textContent = `${m} = ${e.title}`; },
+      setExplanation: (m: string, e: Explanation, o?: { replyTitle?: string }) => {
+        el.textContent = `${m} = ${e.title}`;
+        el.dataset.reply = o?.replyTitle ?? '';
+      },
       setSuggestion: () => {},
       destroy: () => el.remove(),
     };
@@ -58,12 +61,14 @@ vi.mock('../../src/openings/book', () => ({
 
 import { playScreen } from '../../src/ui/playScreen';
 
-const flush = () => new Promise((r) => setTimeout(r, 0));
+/** Läuft mit falscher Uhr: Rückrufe abarbeiten, optional Zeit vergehen lassen. */
+const flush = async (ms = 0) => { await vi.advanceTimersByTimeAsync(ms); };
+const PAUSE = 400;
 const GAME = 'schach.play.game';
 const saved = () => JSON.parse(localStorage.getItem(GAME) ?? 'null');
 
 function fakeEngine(init: () => Promise<void> = () => Promise.resolve()) {
-  const engine = { init: vi.fn(init), stop: vi.fn(() => Promise.resolve()), dispose: vi.fn() };
+  const engine = { init: vi.fn(init), analyze: vi.fn(async () => null as unknown), stop: vi.fn(() => Promise.resolve()), dispose: vi.fn() };
   return { engine, create: vi.fn(() => engine as unknown as EngineClient) };
 }
 function mount(params?: { moves?: string[] }, fake = fakeEngine()) {
@@ -87,7 +92,7 @@ async function start(ui: Ui, ...choices: string[]) {
   ui.act('start').click();
   await flush();
 }
-const answer = async (uci: string | null) => { mocks.ai.at(-1)!.resolve(uci); await flush(); };
+const answer = async (uci: string | null) => { mocks.ai.at(-1)!.resolve(uci); await flush(PAUSE); };
 const fenAfter = (...uci: string[]) => {
   const c = new Chess();
   for (const m of uci) c.move({ from: m.slice(0, 2), to: m.slice(2, 4), promotion: m[4] });
@@ -104,6 +109,7 @@ function analysed(depth: number, ...fens: string[]) {
 const explanation = (title: string) => ({ title, short: title, why: [title] }) as unknown as Explanation;
 
 beforeEach(() => {
+  vi.useFakeTimers();
   localStorage.clear();
   mocks.ai.length = mocks.focus.length = mocks.log.length = 0;
   mocks.cache.clear();
@@ -115,6 +121,10 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); document.body.replaceChildren(); });
 
 describe('Auswahl', () => {
+  test('keine Klasse der Auswahl kollidiert mit dem Erklärfeld (.explain hat eine feste Höhe)', () => {
+    expect(mount().root.querySelector('.explain')).toBeNull();
+  });
+
   test('zeigt alle Stufen und merkt sich die letzte Auswahl', async () => {
     const ui = mount();
     expect(ui.root.querySelectorAll('[data-choice^="strength-"]')).toHaveLength(3);
@@ -215,7 +225,9 @@ describe('Partie', () => {
     expect(mocks.ai).toHaveLength(0);
     expect(ui.act('resign').hidden).toBe(true);
     ui.act('review').click();
-    expect(ui.go).toHaveBeenCalledWith('analysis', { moves: ['f2f3', 'e7e5', 'g2g4', 'd8h4'] });
+    expect(ui.go).toHaveBeenCalledWith('analysis', {
+      moves: ['f2f3', 'e7e5', 'g2g4', 'd8h4'], orientation: 'black', startAt: 'start',
+    });
     ui.act('again').click();
     expect(ui.act('start')).not.toBeNull();
     expect(ui.act('resume')).toBeNull();
@@ -234,6 +246,68 @@ describe('Partie', () => {
     await answer('f6g8');
     expect(b.text('play-status')).toContain('Remis');
     expect(b.text('play-status')).toContain('zum dritten Mal');
+  });
+
+  test('die KI zieht frühestens nach einer kurzen Pause', async () => {
+    const ui = mount();
+    await start(ui);
+    ui.tap('e2', 'e4');
+    await flush(100);
+    mocks.ai[0].resolve('e7e5');
+    await flush(250);
+    expect(saved().moves).toEqual(['e2e4']);
+    await flush(50);
+    expect(saved().moves).toEqual(['e2e4', 'e7e5']);
+    // Hat sie schon so lange gerechnet, zieht sie sofort.
+    ui.tap('d2', 'd4');
+    await flush(1000);
+    mocks.ai[1].resolve('d7d5');
+    await flush();
+    expect(saved().moves).toHaveLength(4);
+  });
+
+  test('Zurücknehmen in der Pause: der Zug der KI kommt nicht mehr', async () => {
+    const ui = mount();
+    await start(ui);
+    ui.tap('e2', 'e4');
+    await flush();
+    mocks.ai[0].resolve('e7e5');
+    await flush(100);
+    ui.act('undo').click();
+    await flush(1000);
+    expect(saved().moves).toEqual([]);
+  });
+
+  test('die KI meidet die dritte Wiederholung nur, wenn sie klar besser steht', async () => {
+    const line = (uci: string, value: number) => ({ multipv: 1, depth: 12, score: { kind: 'cp', value }, pv: [uci] });
+    for (const [lines, want] of [
+      [[line('f6g8', 300), line('d7d5', 250)], 'd7d5'],
+      [[line('f6g8', 300), line('d7d5', 0)], 'f6g8'],
+      [[line('f6g8', 0), line('d7d5', -10)], 'f6g8'],
+      [null, 'f6g8'],
+    ] as const) {
+      const ui = mount({ moves: ['g1f3', 'g8f6', 'f3g1', 'f6g8', 'g1f3', 'g8f6'] });
+      ui.fake.engine.analyze.mockResolvedValue(lines);
+      await start(ui);
+      ui.tap('f3', 'g1');
+      await flush();
+      await answer('f6g8');
+      expect(saved().moves.at(-1)).toBe(want);
+      ui.s.unmount();
+    }
+  });
+
+  test('Aufgeben-Dialog: Fokus auf Weiterspielen, Escape schließt, nie zwei übereinander', async () => {
+    const ui = mount();
+    await start(ui);
+    ui.act('resign').click();
+    ui.act('resign').click();
+    expect(ui.root.querySelectorAll('.promotion-overlay')).toHaveLength(1);
+    expect(document.activeElement).toBe(ui.act('resign-no'));
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    expect(ui.root.querySelector('.promotion-overlay')).toBeNull();
+    expect(document.activeElement).toBe(ui.act('resign'));
+    expect(saved().resigned).toBe(false);
   });
 
   test('Aufgeben fragt nach', async () => {
@@ -274,7 +348,7 @@ describe('Zurücknehmen', () => {
     ui.tap('d2', 'd4');
     await flush();
     late.resolve('e7e5'); // wäre auch jetzt ein legaler Zug
-    await flush();
+    await flush(PAUSE);
     expect(saved().moves).toEqual(['d2d4']);
     await answer('d7d5');
     expect(saved().moves).toEqual(['d2d4', 'd7d5']);
@@ -362,7 +436,7 @@ describe('Erklärungen und Tipp', () => {
     ui.act('hint').click();
     expect(ui.text('play-tip')).toContain('sucht');
     expect(mocks.focus.at(-1)!.fens).toEqual([START_FEN]);
-    analysed(12, START_FEN);
+    analysed(16, START_FEN);
     expect(ui.text('play-tip')).toContain('SF3');
     expect(ui.text('play-tip')).toContain('Der Springer greift E5 an.');
     expect(ui.root.querySelector('svg.arrows .arrow.best')).not.toBeNull();
@@ -378,8 +452,85 @@ describe('Erklärungen und Tipp', () => {
     const ui = mount();
     await start(ui);
     ui.act('hint').click();
-    analysed(12, START_FEN);
+    analysed(16, START_FEN);
     expect(ui.text('play-tip')).toContain('Tipp: SF3');
+  });
+
+  test('Tipp wartet auf Tiefe 16, nimmt nach 2 s Tiefe 12 und wird danach berichtigt', async () => {
+    mocks.suggest = vi.fn((a) => ((a as PositionAnalysis).depth === 12
+      ? { uci: 'g1f3', display: 'SF3', why: ['Flach.'] } : { uci: 'd2d4', display: 'D4', why: ['Tief.'] }));
+    const ui = mount();
+    await start(ui);
+    ui.act('hint').click();
+    analysed(12, START_FEN);
+    expect(ui.text('play-tip')).toContain('sucht');
+    await flush(2000);
+    expect(ui.text('play-tip')).toContain('SF3');
+    analysed(16, START_FEN);
+    expect(ui.text('play-tip')).toContain('D4');
+    expect(ui.root.querySelectorAll('svg.arrows .arrow')).toHaveLength(1);
+  });
+
+  test('offener Tipp ersetzt Umschalter und Erklärfeld; Schließen oder Ziehen bringt sie zurück', async () => {
+    const ui = mount();
+    await start(ui);
+    const hidden = () => [ui.q('.play-tabs').hidden, ui.q('[data-testid="panel"]').hidden, ui.q('[data-testid="play-tip"]').hidden];
+    expect(hidden()).toEqual([false, false, true]);
+    ui.act('hint').click();
+    expect(hidden()).toEqual([true, true, false]);
+    ui.act('hint-close').click();
+    expect(hidden()).toEqual([false, false, true]);
+    ui.act('hint').click();
+    ui.tap('e2', 'e4');
+    await flush();
+    expect(hidden()).toEqual([false, false, true]);
+  });
+
+  test('Tipp meidet die dritte Wiederholung, wenn man klar besser steht', async () => {
+    mocks.suggest = vi.fn((a) => {
+      const uci = (a as PositionAnalysis).lines[0].pv[0];
+      return { uci, display: uci, why: ['x'] };
+    });
+    const moves = ['g1f3', 'g8f6', 'f3g1', 'f6g8', 'g1f3', 'g8f6', 'f3g1'];
+    // Die Grundstellung war schon zweimal da; Sg8 bringt sie zum dritten Mal.
+    for (const [cp, want] of [[300, 'd7d5'], [20, 'f6g8']] as const) {
+      mocks.cache.clear();
+      const ui = mount({ moves });
+      await start(ui, 'color-b', 'explain-after');
+      ui.act('hint').click();
+      const fen = fenAfter(...moves);
+      const line = (multipv: number, uci: string, value: number) => ({ multipv, depth: 16, score: { kind: 'cp', value }, pv: [uci] });
+      const a = { fen, depth: 16, lines: [line(1, 'f6g8', cp), line(2, 'd7d5', cp - 10)] };
+      mocks.cache.set(`${fen}|16`, a);
+      mocks.focus.at(-1)!.onUpdate(a, true);
+      expect(ui.text('play-tip')).toContain(`Tipp: ${want}`);
+      ui.s.unmount();
+    }
+  });
+
+  test('im KI-Umschalter spricht die Überschrift den Spieler an; Drohpfeil nur, wenn er zur Stellung passt', async () => {
+    mocks.explain = vi.fn((i) => ({
+      ...explanation('Fehler'),
+      threat: (i as { uci: string }).uci === 'e2e4' ? { from: 'd7', to: 'd5' } : { from: 'e4', to: 'd5' },
+    }));
+    const ui = mount();
+    await start(ui);
+    ui.tap('e2', 'e4');
+    await flush();
+    await answer('d7d5');
+    analysed(12, START_FEN, fenAfter('e2e4'), fenAfter('e2e4', 'd7d5'));
+    const arrow = () => ui.root.querySelector('svg.arrows .arrow.threat');
+    expect(ui.q('[data-testid="panel"]').dataset.reply).toBe('Was die KI darauf spielen kann');
+    expect(arrow()).toBeNull(); // die KI hat schon geantwortet
+    ui.act('show-ki').click();
+    expect(ui.q('[data-testid="panel"]').dataset.reply).toBe('Was du jetzt spielen kannst');
+    expect(arrow()).not.toBeNull();
+    ui.act('hint').click();
+    expect(arrow()).toBeNull();
+    ui.act('hint').click();
+    expect(arrow()).not.toBeNull();
+    ui.act('show-own').click();
+    expect(arrow()).toBeNull();
   });
 });
 
@@ -413,7 +564,7 @@ describe('Ausfälle und Aufräumen', () => {
       ui.tap('e2', 'e4');
       await flush();
       bad();
-      await flush();
+      await flush(PAUSE);
       expect(ui.text('play-status')).toContain('ausgefallen');
       expect(ui.fake.engine.dispose).toHaveBeenCalled();
       expect(saved().moves).toEqual(['e2e4']);
@@ -424,10 +575,25 @@ describe('Ausfälle und Aufräumen', () => {
   test('antwortet die KI nie, kommt die Meldung nach einer Frist', async () => {
     const ui = mount();
     await start(ui);
-    vi.useFakeTimers();
     ui.tap('e2', 'e4');
     await vi.advanceTimersByTimeAsync(60_000);
     expect(ui.text('play-status')).toContain('ausgefallen');
+  });
+
+  test('war die App im Hintergrund, beginnt die Frist beim Zurückkehren neu', async () => {
+    const ui = mount();
+    await start(ui);
+    ui.tap('e2', 'e4');
+    await flush(15_000);
+    document.dispatchEvent(new Event('visibilitychange')); // sichtbar
+    await flush(15_000);
+    expect(ui.text('play-status')).toContain('denkt nach');
+    // Eingefroren: Der Zeitgeber kommt viel zu spät und noch vor visibilitychange.
+    vi.setSystemTime(Date.now() + 600_000);
+    await flush(10_000);
+    expect(ui.text('play-status')).toContain('denkt nach');
+    await answer('e7e5');
+    expect(saved().moves).toEqual(['e2e4', 'e7e5']);
   });
 
   test('Verlassen beendet alles; späte Rückmeldungen ändern nichts', async () => {
@@ -438,6 +604,7 @@ describe('Ausfälle und Aufräumen', () => {
     ui.s.unmount();
     expect(ui.fake.engine.dispose).toHaveBeenCalledTimes(1);
     await answer('e7e5');
+    expect(vi.getTimerCount()).toBe(0);
     expect(saved().moves).toEqual(['e2e4']);
     expect(ui.root.childElementCount).toBe(0);
     const again = mount();

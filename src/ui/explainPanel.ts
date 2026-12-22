@@ -7,8 +7,11 @@ export interface ExplainPanel {
   el: HTMLElement;
   /** Neutraler Text, z. B. „KI rechnet …“. Ersetzt die Erklärung, lässt den Vorschlag stehen. */
   setMessage(text: string): void;
-  /** Bewertung und Begründung des letzten Zuges; `move` ist die Anzeige, z. B. „SF3“. Lässt den Vorschlag stehen. */
-  setExplanation(move: string, e: Explanation): void;
+  /**
+   * Bewertung und Begründung des letzten Zuges; `move` ist die Anzeige, z. B. „SF3“. Lässt den Vorschlag stehen.
+   * `replyTitle`: Überschrift der Widerlegung (Standard: „Was der Gegner jetzt spielen kann“).
+   */
+  setExplanation(move: string, e: Explanation, opts?: { replyTitle?: string }): void;
   /** Begründete beste Antwort; null blendet sie aus. */
   setSuggestion(s: Suggestion | null): void;
   destroy(): void;
@@ -29,6 +32,7 @@ export interface ExplainPanelOptions {
 const MARK: Record<Category, string> = { best: '★', good: '✓', inaccuracy: '?!', mistake: '?', blunder: '??' };
 /** So viel Höhe bekommt das Blatt mindestens, auch wenn es dann das Brett teilweise verdeckt. */
 const MIN_SHEET = 0.55;
+const REPLY_TITLE = 'Was der Gegner jetzt spielen kann';
 let nextId = 1;
 
 function badge(e: Explanation): HTMLElement {
@@ -41,7 +45,7 @@ const paragraphs = (texts: string[]) => texts.map((t) => h('p', {}, t));
 
 export function createExplainPanel(opts: ExplainPanelOptions): ExplainPanel {
   const { sheetRoot, onPlay, note, extra } = opts;
-  let shown: { move: string; e: Explanation } | null = null;
+  let shown: { move: string; e: Explanation; replyTitle: string } | null = null;
   let message = '';
   let suggestion: Suggestion | null = null;
   let headKey = '';
@@ -90,11 +94,11 @@ export function createExplainPanel(opts: ExplainPanelOptions): ExplainPanel {
     const scroll = sheetBody.scrollTop;
     const parts: HTMLElement[] = [];
     if (shown) {
-      const { e, move } = shown;
+      const { e, move, replyTitle } = shown;
       sheetTitle.replaceChildren(h('span', {}, move), ' ', badge(e));
       parts.push(h('section', {}, h('h3', {}, 'Warum'), ...paragraphs(e.why.length > 0 ? e.why : [e.short])));
       if (e.refutation?.length) {
-        parts.push(h('section', {}, h('h3', {}, 'Was der Gegner jetzt spielen kann'),
+        parts.push(h('section', {}, h('h3', {}, replyTitle),
           h('ol', {}, ...e.refutation.map((t) => h('li', {}, t)))));
       }
       if (e.better) parts.push(moveSection('Besser wäre', e.better, 'better'));
@@ -177,7 +181,11 @@ export function createExplainPanel(opts: ExplainPanelOptions): ExplainPanel {
   return {
     el,
     setMessage(t) { message = t; shown = null; render(); },
-    setExplanation(move, e) { message = ''; shown = { move, e }; render(); },
+    setExplanation(move, e, o = {}) {
+      message = '';
+      shown = { move, e, replyTitle: o.replyTitle ?? REPLY_TITLE };
+      render();
+    },
     setSuggestion(s) { suggestion = s; render(); },
     destroy() { closeSheet?.(); el.remove(); },
   };

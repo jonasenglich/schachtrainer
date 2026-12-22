@@ -87,6 +87,16 @@ describe('explainPanel', () => {
     expect(sheet()!.textContent).toContain('Die Dame auf F4 ist ungedeckt.');
   });
 
+  test('heading of the refutation can be replaced, for one explanation only', () => {
+    const { panel, more, sheet } = setup();
+    panel.setExplanation('DF4', explanation(), { replyTitle: 'Was du jetzt spielen kannst' });
+    more.click();
+    expect(sheet()!.textContent).toContain('Was du jetzt spielen kannst');
+    expect(sheet()!.textContent).not.toContain('Was der Gegner jetzt spielen kann');
+    panel.setExplanation('DF4', explanation());
+    expect(sheet()!.textContent).toContain('Was der Gegner jetzt spielen kann');
+  });
+
   test('dialog semantics, focus goes in and back, closes by button', () => {
     const { panel, more, sheet } = setup();
     panel.setExplanation('DF4', explanation());

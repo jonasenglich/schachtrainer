@@ -116,6 +116,15 @@ export class Game {
     }
   }
 
+  /** Entstünde mit diesem Zug dieselbe Stellung zum dritten Mal? */
+  wouldRepeat(uci: string): boolean {
+    if (!this.play(uci)) return false;
+    const repeats = this.chess.isThreefoldRepetition();
+    this.chess.undo();
+    this.plies.pop();
+    return repeats;
+  }
+
   /** Index des letzten eigenen Zuges nach der Eröffnung, sonst -1. */
   private lastOwn(): number {
     for (let i = this.plies.length - 1; i >= this.openingPlies; i--) if (this.plies[i].mover === this.color) return i;

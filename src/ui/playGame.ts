@@ -3,20 +3,23 @@ import { createMoveInput } from '../board/moveInput';
 import { toDisplaySan } from '../chess/notation';
 import { placementFromFen } from '../core/fen';
 import type { Square } from '../core/squares';
-import type { Suggestion } from '../explain/types';
+import type { Explanation } from '../explain/types';
 import type { OpeningBook } from '../openings/book';
 import { resultText, type Game } from '../play/game';
-import { chooseEngineMove, STRENGTHS } from '../play/strength';
+import { STRENGTHS } from '../play/strength';
 import { loadSettings } from '../settings';
 import { h, topbar } from './dom';
 import { createExplainPanel } from './explainPanel';
-import type { EngineHost } from './playEngine';
-import { hintFor, lastIndex, neededFens, viewMove, type Who } from './playExplain';
+import { confirmResign } from './playDialog';
+import { DEPTHS, type EngineHost } from './playEngine';
+import { hintFor, lastIndex, neededFens, viewMove, type Hint, type Who } from './playExplain';
+import { createThinker } from './playThink';
 import { openPromotionDialog } from './promotionDialog';
 import type { Go } from './router';
 
-/** Antwortet die KI so lange nicht, gilt sie als ausgefallen (Neustart per Knopf). */
-export const THINK_LIMIT_MS = 20_000;
+const FULL_DEPTH = Math.max(...DEPTHS);
+/** So lange wartet der Tipp auf das genaue Ergebnis, dann reicht das schnelle. */
+const HINT_PATIENCE_MS = 2_000;
 
 export interface GameViewOptions {
   root: HTMLElement;
@@ -35,27 +38,19 @@ export interface GameView {
   destroy(): void;
 }
 
-function confirmResign(root: HTMLElement, onYes: () => void): void {
-  const overlay = h('div', { class: 'promotion-overlay', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Aufgeben' });
-  const yes = h('button', { class: 'btn danger', type: 'button', 'data-action': 'resign-yes' }, 'Ja, aufgeben');
-  const no = h('button', { class: 'btn', type: 'button', 'data-action': 'resign-no' }, 'Weiterspielen');
-  yes.addEventListener('click', () => { overlay.remove(); onYes(); });
-  no.addEventListener('click', () => overlay.remove());
-  overlay.append(h('div', { class: 'promotion-box' }, h('p', {}, 'Willst du wirklich aufgeben?'), h('div', { class: 'controls' }, no, yes)));
-  root.append(overlay);
-}
-
 export function createGameView(o: GameViewOptions): GameView {
   const { root, game, host } = o;
   const live = game.explain === 'live';
   let destroyed = false;
-  /** Wächst mit jeder Stellungsänderung; ältere Rückmeldungen der KI sind damit ungültig. */
+  /** Wächst mit jedem neuen Auftrag an den Analyst; ältere Rückmeldungen sind damit ungültig. */
   let turn = 0;
-  let watchdog: ReturnType<typeof setTimeout> | null = null;
   let shown: Who = 'own';
   let shownKey = '';
   let hintOn = false;
-  let hint: Suggestion | null = null;
+  let hint: Hint | null = null;
+  let hintTimer: ReturnType<typeof setTimeout> | null = null;
+  let threat: Explanation['threat'] = null;
+  let closeDialog: (() => void) | null = null;
 
   const btn = (action: string, label: string, cls = 'btn') =>
     h('button', { class: cls, type: 'button', 'data-action': action }, label);
@@ -73,7 +68,9 @@ export function createGameView(o: GameViewOptions): GameView {
   const tabOwn = btn('show-own', '');
   const tabKi = btn('show-ki', '');
   const tabs = h('div', { class: 'play-tabs' }, tabOwn, tabKi);
-  const tipBox = h('div', { class: 'play-tip', 'data-testid': 'play-tip', 'aria-live': 'polite' });
+  const tipText = h('div', { class: 'play-tip-text', 'aria-live': 'polite' });
+  const tipClose = btn('hint-close', 'Schließen');
+  const tipBox = h('div', { class: live ? 'play-tip with-tabs' : 'play-tip', 'data-testid': 'play-tip' }, tipText, tipClose);
   const moves = h('div', { class: 'moves play-moves', 'data-testid': 'play-moves' });
   const panel = createExplainPanel({ sheetRoot: root });
   root.append(header, h('div', { class: 'play-status' }, statusText, retry), holder,
@@ -112,20 +109,45 @@ export function createGameView(o: GameViewOptions): GameView {
   }
 
   function renderHint(): void {
-    if (hintOn && !hint) hint = hintFor(game, host);
-    tip.setAttribute('aria-pressed', String(hintOn));
-    tipBox.hidden = !hintOn;
-    if (!hintOn) {
-      tipBox.replaceChildren();
-      board.setArrows([]);
-    } else if (hint) {
-      tipBox.replaceChildren(h('strong', {}, `Tipp: ${hint.display}`),
-        h('p', {}, hint.why.length > 0 ? hint.why.join(' ') : 'Diesen Zug hält die KI für den besten.'));
-      board.setArrows([{ from: hint.uci.slice(0, 2) as Square, to: hint.uci.slice(2, 4) as Square, kind: 'best' }]);
-    } else {
-      board.setArrows([]);
-      tipBox.replaceChildren(h('p', {}, host.state === 'failed' ? 'Ohne KI gibt es keinen Tipp.' : 'Die KI sucht einen guten Zug …'));
+    if (hintOn && hint?.depth !== FULL_DEPTH) {
+      hint = hintFor(game, host, hintTimer === null ? DEPTHS[0] : FULL_DEPTH) ?? hint;
     }
+    tip.setAttribute('aria-pressed', String(hintOn));
+    // Der Tipp nimmt den Platz der Erklärung ein, damit darunter nichts wegrutscht.
+    tipBox.hidden = !hintOn;
+    tabs.hidden = hintOn || !live;
+    panel.el.hidden = hintOn;
+    if (!hintOn) tipText.replaceChildren();
+    else if (hint) {
+      const { display, why } = hint.suggestion;
+      tipText.replaceChildren(h('strong', {}, `Tipp: ${display}`),
+        h('p', {}, why.length > 0 ? why.join(' ') : 'Diesen Zug hält die KI für den besten.'));
+    } else {
+      tipText.replaceChildren(h('p', {}, host.state === 'failed' ? 'Ohne KI gibt es keinen Tipp.' : 'Die KI sucht einen guten Zug …'));
+    }
+  }
+
+  function setHint(on: boolean): void {
+    hintOn = on;
+    hint = null;
+    if (hintTimer !== null) clearTimeout(hintTimer);
+    hintTimer = on ? setTimeout(() => { hintTimer = null; refresh(); }, HINT_PATIENCE_MS) : null;
+  }
+
+  function renderArrows(): void {
+    if (hintOn) {
+      const uci = hint?.suggestion.uci;
+      board.setArrows(uci ? [{ from: uci.slice(0, 2) as Square, to: uci.slice(2, 4) as Square, kind: 'best' }] : []);
+    } else {
+      board.setArrows(threat ? [{ ...threat, kind: 'threat' }] : []);
+    }
+  }
+
+  /** Alles, was von Ergebnissen des Analysts abhängt. */
+  function refresh(): void {
+    renderHint();
+    renderExplain();
+    renderArrows();
   }
 
   function message(text: string): void {
@@ -137,7 +159,7 @@ export function createGameView(o: GameViewOptions): GameView {
   function renderExplain(): void {
     const idx = { own: lastIndex(game, 'own'), ki: lastIndex(game, 'ki') };
     const thinking = !game.result && !game.playerToMove;
-    tabs.hidden = !live;
+    threat = null;
     for (const [who, tab, label] of [['own', tabOwn, 'Dein Zug'], ['ki', tabKi, 'KI']] as const) {
       const i = idx[who];
       tab.textContent = i === null ? label : `${label}: ${toDisplaySan(game.plies[i].san)}`;
@@ -157,9 +179,11 @@ export function createGameView(o: GameViewOptions): GameView {
     const san = toDisplaySan(game.plies[index].san);
     const v = viewMove(game, index, host, o.getBook());
     if (v.kind === 'done') {
+      // Der Pfeil gilt der Stellung direkt nach dem Zug; steht die nicht mehr auf dem Brett, passt er nicht.
+      if (index === game.plies.length - 1 && !game.result) threat = v.explanation.threat ?? null;
       if (shownKey === v.key) return;
       shownKey = v.key;
-      panel.setExplanation(san, v.explanation);
+      panel.setExplanation(san, v.explanation, { replyTitle: who === 'ki' ? 'Was du jetzt spielen kannst' : 'Was die KI darauf spielen kann' });
     } else if (v.kind === 'text') {
       message(v.text);
     } else {
@@ -194,75 +218,53 @@ export function createGameView(o: GameViewOptions): GameView {
     review.hidden = again.hidden = !over;
     review.disabled = game.plies.length === 0;
     renderStatus();
-    renderHint();
-    renderExplain();
+    refresh();
   }
 
   /** Nach jeder Änderung an der Partie: speichern, zeichnen, KI neu beauftragen. */
   function changed(): void {
-    hintOn = false;
-    hint = null;
+    setHint(false);
     shown = 'own';
     o.onChange();
     renderPosition();
     work();
   }
 
-  function clearWatchdog(): void {
-    if (watchdog !== null) clearTimeout(watchdog);
-    watchdog = null;
-  }
+  const thinker = createThinker(game, host, (uci) => {
+    if (uci && game.play(uci)) changed();
+    else if (host.engine) host.fail(host.engine);
+  });
 
   /** Gibt der Engine die Aufgabe zur aktuellen Stellung; Früheres wird damit ungültig. */
   function work(): void {
     turn++;
-    clearWatchdog();
+    thinker.cancel();
     if (destroyed || host.state !== 'ready') return;
-    if (!game.result && !game.playerToMove) void think();
+    if (!game.result && !game.playerToMove) thinker.start();
     else analyse();
-  }
-
-  async function think(): Promise<void> {
-    const mine = turn;
-    const { engine, analyst } = host;
-    if (!engine) return;
-    const stale = () => destroyed || mine !== turn;
-    watchdog = setTimeout(() => host.fail(engine), THINK_LIMIT_MS);
-    try {
-      // Erst das Erklären abbrechen, damit es der Antwort der KI nicht in die Quere kommt.
-      await analyst?.stop().catch(() => {});
-      if (stale()) return;
-      const uci = await chooseEngineMove(engine, game.fen, game.strength);
-      if (stale()) return;
-      clearWatchdog();
-      if (uci && game.play(uci)) changed();
-      else host.fail(engine);
-    } catch {
-      host.fail(engine);
-    }
   }
 
   function analyse(): void {
     const { engine, analyst } = host;
     if (!engine || !analyst) return;
     const mine = turn;
-    const fens = neededFens(game, live, hintOn);
+    const forHint = hintOn && hint?.depth !== FULL_DEPTH;
+    const fens = neededFens(game, live, forHint);
     if (fens.length === 0) return;
     analyst.focus(fens, (_a, done) => {
-      if (destroyed || mine !== turn || !done) return;
-      renderHint();
-      renderExplain();
+      if (!destroyed && mine === turn && done) refresh();
     }).then((all) => {
       if (!all || destroyed || mine !== turn) return;
-      renderHint();
-      renderExplain();
+      refresh();
+      // Der Tipp steht: jetzt die zurückgestellten Erklärungen.
+      if (forHint && hint?.depth === FULL_DEPTH) work();
     }, () => host.fail(engine));
   }
 
   /** Bricht alles Laufende ab (Zurücknehmen, Aufgeben, Verlassen). */
   function halt(): void {
     turn++;
-    clearWatchdog();
+    thinker.cancel();
     void host.analyst?.stop().catch(() => {});
     void host.engine?.stop().catch(() => {});
   }
@@ -272,35 +274,43 @@ export function createGameView(o: GameViewOptions): GameView {
     halt();
     changed();
   });
-  tip.addEventListener('click', () => {
+  const switchHint = (on: boolean): void => {
     if (!game.playerToMove) return;
-    hintOn = !hintOn;
-    if (!hintOn) hint = null;
-    renderHint();
-    if (hintOn && !hint) work();
+    setHint(on);
+    refresh();
+    work();
+  };
+  tip.addEventListener('click', () => switchHint(!hintOn));
+  tipClose.addEventListener('click', () => { switchHint(false); tip.focus({ preventScroll: true }); });
+  resign.addEventListener('click', () => {
+    closeDialog = confirmResign(root, resign, () => {
+      if (destroyed || game.result) return;
+      halt();
+      game.resign();
+      changed();
+      review.focus({ preventScroll: true });
+    }) ?? closeDialog;
   });
-  resign.addEventListener('click', () => confirmResign(root, () => {
-    if (destroyed || game.result) return;
-    halt();
-    game.resign();
-    changed();
-  }));
   retry.addEventListener('click', () => { host.start(); renderInfo(); });
-  review.addEventListener('click', () => o.go('analysis', { moves: game.moves }));
+  review.addEventListener('click', () => o.go('analysis', {
+    moves: game.moves, orientation: game.color === 'w' ? 'white' : 'black', startAt: 'start',
+  }));
   again.addEventListener('click', () => o.onAgain());
-  tabOwn.addEventListener('click', () => { shown = 'own'; renderExplain(); });
-  tabKi.addEventListener('click', () => { shown = 'ki'; renderExplain(); });
+  tabOwn.addEventListener('click', () => { shown = 'own'; refresh(); });
+  tabKi.addEventListener('click', () => { shown = 'ki'; refresh(); });
 
   renderPosition();
   work();
 
   return {
     engineChanged() { if (!destroyed) { renderInfo(); work(); } },
-    bookLoaded() { if (!destroyed) renderExplain(); },
+    bookLoaded() { if (!destroyed) refresh(); },
     destroy() {
       if (destroyed) return;
       halt();
+      setHint(false);
       destroyed = true;
+      closeDialog?.();
       panel.destroy();
       board.destroy();
       root.querySelectorAll('.promotion-overlay').forEach((x) => x.remove());

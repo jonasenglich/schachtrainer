@@ -1,4 +1,3 @@
-import { Chess } from 'chess.js';
 import type { MoveNode, MoveTree } from '../chess/moveTree';
 import { lineToDisplay, toDisplaySan } from '../chess/notation';
 import type { Square } from '../core/squares';
@@ -8,16 +7,6 @@ import { describeEval, formatEval, toWhite, whiteShare } from '../engine/evalTex
 import { h } from './dom';
 
 export const sideToMove = (fen: string): 'w' | 'b' => (fen.split(' ')[1] === 'b' ? 'b' : 'w');
-
-/** Spielende laut chess.js (nicht laut Engine): Text oder null. */
-export function gameOverText(fen: string): string | null {
-  let c: Chess;
-  try { c = new Chess(fen); } catch { return null; }
-  if (c.isCheckmate()) return c.turn() === 'w' ? 'Schachmatt – Schwarz gewinnt' : 'Schachmatt – Weiß gewinnt';
-  if (c.isStalemate()) return 'Patt – Remis';
-  if (c.isDraw()) return 'Remis';
-  return null;
-}
 
 export interface EvalView {
   bar: HTMLElement;

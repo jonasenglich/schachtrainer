@@ -5,6 +5,7 @@ import { boardScreen } from './ui/boardScreen';
 import { drillScreen } from './ui/drillScreen';
 import { settingsScreen } from './ui/settingsScreen';
 import { analysisScreen } from './ui/analysisScreen';
+import type { AnalysisParams } from './ui/analysisPosition';
 import { playScreen } from './ui/playScreen';
 import { openingsScreen } from './ui/openingsScreen';
 import { openingLearnScreen } from './ui/openingLearnScreen';
@@ -17,7 +18,7 @@ const router = createRouter(app, {
   board: (go) => boardScreen(go),
   drill: (go, params) => drillScreen(go, (params as { mode: DrillMode }) ?? { mode: 'find' }),
   settings: (go) => settingsScreen(go),
-  analysis: (go, params) => analysisScreen(go, params as { fen?: string; moves?: string[] } | undefined),
+  analysis: (go, params) => analysisScreen(go, params as AnalysisParams | undefined),
   play: (go, params) => playScreen(go, params as { moves?: string[] } | undefined),
   openings: (go) => openingsScreen(go),
   'opening-learn': (go, params) => openingLearnScreen(go, params as { id: string }),

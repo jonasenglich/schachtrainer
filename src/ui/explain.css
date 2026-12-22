@@ -8,8 +8,11 @@
   flex: none;
   outline: none;
 }
+/* Analyse: Was auf hohen Bildschirmen übrig bleibt, bekommt der Text (das Brett ist schon so breit wie der Bildschirm). */
+.analysis > .explain { flex: 1 0 var(--explain-height, 164px); height: auto; }
 .explain-body {
-  height: 100%;
+  position: absolute; /* füllt das Feld, ohne es zu vergrößern */
+  inset: 0;
   box-sizing: border-box;
   padding: 6px 8px;
   overflow-x: hidden;
@@ -122,14 +125,12 @@
 .explain-sheet-body dd { margin: 0 0 6px; }
 .explain-sheet-body .explain-play { font-size: 16px; }
 
-/* KI-Linien der Analyse im Blatt: volle Zugfolge statt „…“ */
+/* Einschätzung über den KI-Linien im Blatt */
 .explain-sheet .status { font-size: 14px; color: #b9c0c9; }
-.explain-sheet .lines { height: auto; }
-.explain-sheet .pv-line { height: auto; min-height: 44px; padding: 6px 0; border-top-color: #3d444c; }
-.explain-sheet .pv-moves { white-space: normal; }
 
 .explain-note { margin: 6px 0 0; font-size: 15px; line-height: 20px; font-weight: 700; }
 .explain-note:empty { display: none; }
+.explain [data-action="restart-engine"] { margin-top: 6px; background: #2e6b3f; }
 
 /* Drohung: rot und gestrichelt (Farbe ist nicht das einzige Signal) */
 svg.arrows .arrow.threat line { stroke: #d93025; stroke-width: 0.2; stroke-dasharray: 0.3 0.12; }

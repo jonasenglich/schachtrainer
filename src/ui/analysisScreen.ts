@@ -13,9 +13,9 @@ import { loadBook, type OpeningBook } from '../openings/book';
 import { loadSettings } from '../settings';
 import { inspectNode, plainSuggestion, type NodeInsight } from './analysisExplain';
 import {
-  gameOverText, renderContext, renderEval, renderEvalMessage, renderMoveList, sideToMove, withThreat,
+  renderContext, renderEval, renderEvalMessage, renderMoveList, sideToMove, withThreat,
 } from './analysisParts';
-import { buildTree, isValidFen } from './analysisPosition';
+import { buildTree, gameOver, isValidFen, type AnalysisParams, type GameOver } from './analysisPosition';
 import { createAnalysisView } from './analysisView';
 import { createExplainPanel, type ExplainPanel } from './explainPanel';
 import { openPromotionDialog } from './promotionDialog';
@@ -31,7 +31,7 @@ const NOTHING: NodeInsight = { analysis: null, explanation: null, suggestion: nu
 
 export function analysisScreen(
   go: Go,
-  params?: { fen?: string; moves?: string[] },
+  params?: AnalysisParams,
   createEngine: () => EngineClient = createBrowserEngine,
   schedule: Schedule = nextFrame,
 ): Screen {
@@ -44,7 +44,7 @@ export function analysisScreen(
   let unmounted = false;
   let book: OpeningBook | null = null;
   let tree = buildTree(params);
-  let over: string | null = null;
+  let over: GameOver | null = null;
   /** Fertige Ergebnisse zur aktuellen Stellung. */
   let insight = NOTHING;
   /** Zwischenstand; zählt nur, bis das erste fertige Ergebnis da ist. */
@@ -58,7 +58,7 @@ export function analysisScreen(
   return {
     mount(root) {
       const settings = loadSettings();
-      let orientation = settings.orientation;
+      let orientation = params?.orientation ?? settings.orientation;
       const v = createAnalysisView(go);
       const { input } = v;
       el = v.el;
@@ -110,7 +110,7 @@ export function analysisScreen(
 
       /** Text ohne Erklärung: Spielende, Zustand der KI oder die nüchterne Einschätzung. */
       function neutralText(): string {
-        if (over) return over;
+        if (over) return over.text;
         if (engineState === 'failed') return 'KI nicht verfügbar';
         if (engineState === 'starting') return 'KI startet …';
         const top = insight.analysis?.lines[0];
@@ -123,9 +123,9 @@ export function analysisScreen(
         const lines = over ? [] : (insight.analysis ?? interim)?.lines ?? [];
         let arrows: ReturnType<typeof renderEval> = [];
         if (over) {
-          const mate = over.startsWith('Schachmatt');
-          const whiteWins = over.endsWith('Weiß gewinnt');
-          renderEvalMessage(v.evalView, over, mate ? (whiteWins ? 100 : 0) : 50, mate ? (whiteWins ? '1–0' : '0–1') : '½–½');
+          const mate = over.text.startsWith('Schachmatt');
+          const whiteWins = over.text.endsWith('Weiß gewinnt');
+          renderEvalMessage(v.evalView, over.text, mate ? (whiteWins ? 100 : 0) : 50, mate ? (whiteWins ? '1–0' : '0–1') : '½–½');
         } else if (lines.length > 0) {
           arrows = renderEval(v.evalView, node.fen, lines, play);
         } else {
@@ -135,14 +135,17 @@ export function analysisScreen(
         board.setArrows(withThreat(arrows, e?.threat));
         if (e) p.setExplanation(toDisplaySan(node.san), e);
         else p.setMessage(neutralText());
-        v.note.textContent = e ? over ?? (engineState === 'failed' ? 'KI nicht verfügbar' : '') : '';
+        v.noteText.textContent = e ? over?.text ?? (engineState === 'failed' ? 'KI nicht verfügbar' : '') : '';
+        v.restart.hidden = engineState !== 'failed';
         p.setSuggestion(insight.suggestion ?? plainSuggestion(node.fen, lines));
         v.engineMove.disabled = !lines[0]?.pv.length;
       }
       /** Fertige Ergebnisse neu auswerten und zeichnen. */
       function refresh(): void {
         if (unmounted) return;
-        insight = analyst ? inspectNode(tree.current, over !== null, analyst, book, settings.explainLevel) : NOTHING;
+        insight = analyst && !over?.byHistory
+          ? inspectNode(tree.current, over !== null, analyst, book, settings.explainLevel)
+          : NOTHING;
         render();
       }
       function queueRender(): void {
@@ -150,8 +153,8 @@ export function analysisScreen(
         renderQueued = true;
         schedule(() => { renderQueued = false; render(); });
       }
-      function engineFailed(): void {
-        if (unmounted) return;
+      function engineFailed(failed: EngineClient | null): void {
+        if (unmounted || failed !== engine) return; // späte Meldung einer schon ersetzten KI
         engineState = 'failed';
         try { engine?.dispose(); } catch { /* schon weg */ }
         engine = null;
@@ -163,9 +166,10 @@ export function analysisScreen(
         if (!analyst || engineState !== 'ready') return;
         const node = tree.current;
         const fens = over ? [] : [node.fen];
-        if (node.parent) fens.push(node.parent.fen); // für den Vergleich vorher/nachher
+        if (node.parent && !over?.byHistory) fens.push(node.parent.fen); // für den Vergleich vorher/nachher
         if (fens.length === 0) { void analyst.stop().catch(() => {}); return; }
-        const stale = () => unmounted || id !== focusId;
+        const source = engine;
+        const stale = () => unmounted || id !== focusId || source !== engine;
         analyst.focus(fens, (a, done) => {
           if (stale()) return;
           if (done) refresh();
@@ -174,7 +178,27 @@ export function analysisScreen(
           if (stale()) return;
           finished = true;
           refresh();
-        }, () => engineFailed());
+        }, () => engineFailed(source));
+      }
+      /** Startet die KI (auch neu nach einem Ausfall); schlägt das fehl, bleibt alles andere bedienbar. */
+      function startEngine(): void {
+        engineState = 'starting';
+        analyst = null;
+        try {
+          engine = createEngine();
+          analyst = createAnalyst(engine);
+        } catch {
+          engineFailed(engine);
+          return;
+        }
+        refresh();
+        const started = engine;
+        started.init().then(() => {
+          if (unmounted || started !== engine) return;
+          engineState = 'ready';
+          refresh();
+          requestAnalysis(); // die dann aktuelle Stellung
+        }, () => engineFailed(started));
       }
 
       function renderCtx(): void {
@@ -209,7 +233,7 @@ export function analysisScreen(
           board.highlight(node.uci.slice(0, 2) as Square, 'lastmove');
           board.highlight(node.uci.slice(2, 4) as Square, 'lastmove');
         }
-        over = gameOverText(node.fen);
+        over = gameOver(node);
         interim = null;
         finished = false;
         input.value = ''; // kein alter Text gegen die neue Stellung
@@ -252,26 +276,18 @@ export function analysisScreen(
         if (e.key === 'Enter') { e.preventDefault(); submitInput(); }
       });
       v.playInput.addEventListener('click', submitInput);
+      v.restart.addEventListener('click', () => {
+        finished = false;
+        startEngine();
+        p.el.focus({ preventScroll: true }); // der Knopf verschwindet
+      });
 
       update();
 
       // Theorie kommt nach, sobald das Buch geladen ist; ohne Buch geht alles andere weiter.
       Promise.resolve().then(loadBook).then((loaded) => { book = loaded; refresh(); }).catch(() => {});
 
-      // Engine starten; schlägt das fehl, bleibt alles andere bedienbar.
-      try {
-        engine = createEngine();
-        analyst = createAnalyst(engine);
-      } catch {
-        engineFailed();
-        return;
-      }
-      engine.init().then(() => {
-        if (unmounted) return;
-        engineState = 'ready';
-        refresh();
-        requestAnalysis(); // die dann aktuelle Stellung
-      }, () => engineFailed());
+      startEngine();
     },
     unmount() {
       unmounted = true;

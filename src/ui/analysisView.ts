@@ -25,7 +25,9 @@ export function createAnalysisView(go: Go) {
   /** Steht im „Mehr“-Blatt; unter dem Brett ist dafür kein Platz. */
   const engineSection = h('section', { class: 'engine-lines' }, h('h3', {}, 'KI-Linien'), evalView.status, evalView.lines);
   /** Zusatz im Erklärfeld: Spielende oder ausgefallene KI. */
-  const note = h('p', { class: 'explain-note', role: 'status' });
+  const noteText = h('p', { class: 'explain-note', role: 'status' });
+  const restart = btn('restart-engine', 'KI neu starten', { hidden: '' });
+  const note = h('div', {}, noteText, restart);
 
   const holder = h('div', { class: 'board-holder' });
   // Zugliste mit Nebenvarianten-Hinweis
@@ -72,7 +74,7 @@ export function createAnalysisView(go: Go) {
   });
 
   return {
-    el, assemble, closeMenu, evalView, engineSection, note, holder, moves, variation, toMain, varHint, context,
+    el, assemble, closeMenu, evalView, engineSection, note, noteText, restart, holder, moves, variation, toMain, varHint, context,
     input, playInput, flip, newStart, enterFen, navStart, navBack, navFwd, navEnd, engineMove,
   };
 }

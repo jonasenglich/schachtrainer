@@ -67,6 +67,18 @@ describe('Game', () => {
     expect(g.result).toBeNull();
   });
 
+  test('wouldRepeat erkennt die dritte Wiederholung, ohne die Partie zu ändern', () => {
+    const g = new Game(base);
+    play(g, uci('Nf3', 'Nf6', 'Ng1', 'Ng8', 'Nf3', 'Nf6', 'Ng1'));
+    const fen = g.fen;
+    expect(g.wouldRepeat('f6g8')).toBe(true);
+    expect(g.wouldRepeat('f6g8')).toBe(true);
+    expect(g.wouldRepeat('d7d5')).toBe(false);
+    expect(g.wouldRepeat('a1a8')).toBe(false);
+    expect(g.fen).toBe(fen);
+    expect(g.result).toBeNull();
+  });
+
   test('50-Züge-Regel', () => {
     // Springer und Türme laufen ohne Bauernzug und Schlagen; keine Stellung dreimal.
     const c = new Chess();

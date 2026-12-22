@@ -1,12 +1,13 @@
 import { isTheoryMove } from '../openings/theory';
 import { Chess } from 'chess.js';
 import { explainMove, suggestMove } from '../explain/explain';
-import type { Explanation, MoveContext, PositionAnalysis, Suggestion } from '../explain/types';
+import type { Explanation, MoveContext, Suggestion } from '../explain/types';
 import { displayName, type OpeningBook } from '../openings/book';
 import type { Game } from '../play/game';
 import { loadSettings } from '../settings';
 import { toDisplaySan, uciToSan } from '../chess/notation';
 import { DEPTHS, type EngineHost } from './playEngine';
+import { insteadOfRepeat } from './playThink';
 
 export type Who = 'own' | 'ki';
 export type MoveView =
@@ -35,10 +36,10 @@ function endsByHistory(game: Game, index: number): boolean {
   return index === game.plies.length - 1 && (r === 'repetition' || r === 'fifty');
 }
 
-/** Stellungen, die für die aktuelle Anzeige gebraucht werden, wichtigste zuerst. */
+/** Stellungen, die für die aktuelle Anzeige gebraucht werden, wichtigste zuerst; ein offener Tipp geht vor. */
 export function neededFens(game: Game, live: boolean, hint: boolean): string[] {
+  if (hint && game.playerToMove) return [game.fen];
   const fens: string[] = [];
-  if (hint && game.playerToMove) fens.push(game.fen);
   if (live) {
     for (const who of ['own', 'ki'] as const) {
       const i = lastIndex(game, who);
@@ -88,19 +89,24 @@ export function viewMove(game: Game, index: number, host: EngineHost, book: Open
   return { kind: 'pending' };
 }
 
-/** Tipp für die aktuelle Stellung; null, solange noch nichts Fertiges da ist. */
-export function hintFor(game: Game, host: EngineHost): Suggestion | null {
-  let a: PositionAnalysis | null = null;
-  for (const depth of [...DEPTHS].reverse()) a ??= host.analyst?.cached(game.fen, depth) ?? null;
-  if (!a) return null;
+export interface Hint { suggestion: Suggestion; depth: number }
+
+/** Tipp für die aktuelle Stellung aus dem tiefsten Ergebnis ab `minDepth`; null, solange keins da ist. */
+export function hintFor(game: Game, host: EngineHost, minDepth: number): Hint | null {
+  const depth = [...DEPTHS].reverse().find((d) => d >= minDepth && host.analyst?.cached(game.fen, d));
+  const found = depth === undefined ? null : host.analyst?.cached(game.fen, depth);
+  if (depth === undefined || !found) return null;
+  const top = found.lines[0]?.pv[0];
+  const other = top ? insteadOfRepeat(game, top, found.lines) : null;
+  const a = other ? { ...found, lines: found.lines.slice(found.lines.indexOf(other)) } : found;
   try {
     const s = suggestMove(a, prevOf(game, game.plies.length), game.moves, loadSettings().explainLevel);
-    if (s) return s;
+    if (s) return { suggestion: s, depth };
   } catch (err) {
     console.error(err);
   }
   // Ohne Begründung wenigstens der Zug, den die KI für den besten hält.
   const uci = a.lines[0]?.pv[0];
   const san = uci ? uciToSan(game.fen, uci) : null;
-  return uci && san ? { uci, display: toDisplaySan(san), why: [] } : null;
+  return uci && san ? { suggestion: { uci, display: toDisplaySan(san), why: [] }, depth } : null;
 }

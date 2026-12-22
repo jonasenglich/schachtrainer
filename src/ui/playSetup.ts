@@ -29,7 +29,7 @@ function choice<T extends string | number>(
     return b;
   });
   return h('section', { class: 'group' }, h('h2', {}, title),
-    h('div', { class: `play-choices ${name}`, role: 'group', 'aria-label': title }, ...buttons));
+    h('div', { class: `play-choices by-${name}`, role: 'group', 'aria-label': title }, ...buttons));
 }
 
 export function renderSetup(o: SetupOptions): HTMLElement {

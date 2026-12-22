@@ -1,8 +1,13 @@
-/* Gegen die KI. Feste Zeilen: Kopf 44 + Status 44 + Knöpfe 52 + Umschalter 48 + Erklärfeld ~130 + Zugliste 44
-   ≤ 400 wie im Analysebildschirm, damit das Brett gleich groß ist. */
+/* Gegen die KI. Feste Zeilen: Kopf 44 + Status 44 + Knöpfe 52 + Umschalter 48 + Erklärfeld 164 + Zugliste 44
+   = 396, höchstens 400 wie im Analysebildschirm, damit das Brett gleich groß ist. */
 .screen.play {
   --chrome-height: calc(400px + env(safe-area-inset-top) + env(safe-area-inset-bottom));
   --board-size: min(100vw, max(352px, calc(100dvh - var(--chrome-height))));
+  --explain-height: 164px;
+}
+/* Safari mit Leisten (390×664): Die Erklärung bleibt ganz sichtbar, nur die Zugliste liegt darunter. */
+@media (max-height: 700px) {
+  .screen.play { --explain-height: 124px; }
 }
 .play > * { width: 100%; box-sizing: border-box; flex: none; }
 .play > .board-holder { width: var(--board-size); }
@@ -23,8 +28,20 @@
 .play-tabs { display: flex; gap: 6px; padding: 2px 8px; }
 .play-tabs .btn { flex: 1; min-width: 0; padding: 0 6px; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-.play-tip { margin: 2px 0; padding: 8px 12px; background: #24402b; font-size: 15px; line-height: 20px; }
-.play-tip p { margin: 2px 0 0; }
+/* Der Tipp ersetzt Erklärfeld und Umschalter und ist genauso hoch. */
+.play-tip {
+  height: var(--explain-height);
+  padding: 6px 8px 6px 12px;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  background: #24402b;
+}
+.play-tip.with-tabs { height: calc(var(--explain-height) + 48px); }
+.play-tip-text { flex: 1; min-width: 0; max-height: 100%; overflow-y: auto; overscroll-behavior-y: contain; font-size: 15px; line-height: 20px; }
+.play-tip-text strong { font-size: 17px; }
+.play-tip-text p { margin: 4px 0 0; }
+.play-tip .btn { flex: none; }
 
 .play-moves { gap: 10px; }
 .play-mv { flex: none; font-size: 15px; white-space: nowrap; color: #c9ced6; }
@@ -34,7 +51,7 @@
 .play-setup { display: flex; flex-direction: column; }
 .play-setup .group { padding: 6px 12px; }
 .play-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-.play-choices.color { grid-template-columns: 1fr 1fr 1fr; }
+.play-choices.by-color { grid-template-columns: 1fr 1fr 1fr; }
 .play-choice, .play-resume {
   min-height: 44px;
   min-width: 0;
@@ -49,7 +66,7 @@
   text-align: left;
   font-size: 16px;
 }
-.play-choices.color .play-choice, .play-choices.explain .play-choice { text-align: center; align-items: center; }
+.play-choices.by-color .play-choice, .play-choices.by-explain .play-choice { text-align: center; align-items: center; }
 .play-choice small, .play-resume small { font-size: 13px; line-height: 16px; opacity: 0.85; }
 .play-choice[aria-pressed="true"] { background: #4a7c3a; }
 .play-resume { margin: 4px 12px 6px; min-height: 56px; background: #2f5f8f; }
