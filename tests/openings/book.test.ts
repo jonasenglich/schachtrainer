@@ -1,22 +1,11 @@
 import { Chess } from 'chess.js';
 import data from '../../src/openings/data.json';
-import { createBook, displayName, loadBook, type OpeningBook } from '../../src/openings/book';
+import { buildGraph, createBook, displayName, loadBook, type OpeningBook } from '../../src/openings/book';
+import { createSearch } from '../../src/openings/bookSearch';
+import { FAMILIES } from '../../src/openings/nameWords';
+import { translatePhrase } from '../../src/openings/names';
+import { OPENING_TEXTS } from '../../src/openings/texts';
 import { applyUci, boardKey, startBoard } from '../../src/openings/miniBoard';
-
-// Die handgeschriebenen Texte entstehen getrennt; hier zählt nur die Verknüpfung.
-vi.mock('../../src/openings/texts', () => {
-  const texts = [
-    { family: 'Sicilian Defense', de: 'Sizilianische Verteidigung' },
-    { family: 'Sicilian Defense: Najdorf Variation', de: 'Sizilianisch: Najdorf-Variante' },
-    { family: 'Italian Game', de: 'Italienische Partie' },
-  ];
-  return {
-    OPENING_TEXTS: texts,
-    textFor: (name: string) => texts
-      .filter(t => name === t.family || name.startsWith(`${t.family}:`) || name.startsWith(`${t.family},`))
-      .sort((a, b) => b.family.length - a.family.length)[0] ?? null,
-  };
-});
 
 /** Zugfolge in englischer SAN → UCI; wirft bei illegalen Zügen. */
 function uci(san: string): string[] {
@@ -216,10 +205,39 @@ describe('search', () => {
     expect(book.search('e4 e5 Ke3')).toEqual([]);
   });
 
+  it('verzeiht Schreibweisen, die man in Deutschland tippt', () => {
+    const first: [query: string, name: string][] = [
+      ['Carokann', 'Caro-Kann Defense'], ['Caro Kann', 'Caro-Kann Defense'], ['Nimzoindisch', 'Nimzo-Indian Defense'],
+      ['Grünfeldindisch', 'Grünfeld Defense'], ['Sizilianer', 'Sicilian Defense'], ['Franzose', 'French Defense'],
+      ['Petrow', "Petrov's Defense"], ['Petroff', "Petrov's Defense"], ['Russische Partie', "Petrov's Defense"],
+      ['Spanische Eröffnung', 'Ruy Lopez'], ['Englische Eröffnung', 'English Opening'],
+      ['Englische Verteidigung', 'English Defense'], ['Italienische Eröffnung', 'Italian Game'],
+      ['abgelehntes Damengambit', "Queen's Gambit Declined"], ['angenommenes Damengambit', "Queen's Gambit Accepted"],
+      ['Schottisches Spiel', 'Scotch Game'], ['Damengambit angenommen', "Queen's Gambit Accepted"],
+    ];
+    for (const [query, name] of first) expect([query, names(query, 1)[0]]).toEqual([query, name]);
+    for (const [query, part] of [
+      ['Evansgambit', 'Evans Gambit'], ['Wolgagambit', 'Benko Gambit'], ['Marshallgambit', 'Marshall'],
+      ['Dänisches Gambit', 'Danish Gambit'], ['Daenisches Gambit', 'Danish Gambit'],
+    ]) expect([query, names(query, 1)[0]]).toEqual([query, expect.stringContaining(part)]);
+    expect(book.search('Marshallgambit', 200).some(o => o.name.startsWith('Ruy Lopez: Marshall Attack'))).toBe(true);
+    expect(book.search('Verteidigung').length).toBeGreaterThan(20);
+  });
+
+  it('trennt aneinandergeschriebene Züge', () => {
+    for (const q of ['e4c5', '1.e4c5', 'E4C5', '1. e4c5']) expect([q, ...names(q)]).toEqual([q, ...names('1. e4 c5')]);
+    expect(names('e4e5Sf3Sc6Lc4')[0]).toBe('Italian Game');
+    expect(names('1.e4e5 2.Nf3Nc6 3.Bb5')[0]).toBe('Ruy Lopez');
+    expect(names('e4e5S')).toEqual(names('e4 e5 S'));
+    expect(names('e4e5Ke3')).toEqual([]);
+    expect(book.search('C41', 500).every(o => o.eco === 'C41')).toBe(true);
+  });
+
   it('beachtet das Limit und zeigt ohne Eingabe Haupteröffnungen', () => {
     expect(book.search('defense', 7)).toHaveLength(7);
     const main = names('  ', 12);
-    expect(main.slice(0, 3).sort()).toEqual(['Italian Game', 'Sicilian Defense', 'Sicilian Defense: Najdorf Variation']);
+    expect(main).toContain('Sicilian Defense');
+    expect(main).toContain('Italian Game');
     expect(main).toContain('French Defense');
     expect(new Set(main).size).toBe(12);
     expect(book.search('zzzz')).toEqual([]);
@@ -228,17 +246,54 @@ describe('search', () => {
 
 describe('displayName', () => {
   const de = (name: string): string => displayName({ name });
+  const allNames = [...new Set(data.lines.map(l => l.split('|')[1]))];
 
   it('übersetzt Familien und gängige Varianten', () => {
-    expect(de('Sicilian Defense')).toBe('Sizilianische Verteidigung');
-    expect(de('Sicilian Defense: Najdorf Variation')).toBe('Sizilianisch: Najdorf-Variante');
-    expect(de('Sicilian Defense: Najdorf Variation, English Attack')).toBe('Sizilianisch: Najdorf-Variante, Englischer Angriff');
-    expect(de('Sicilian Defense: Smith-Morra Gambit Accepted')).toBe('Sizilianische Verteidigung: Angenommenes Smith-Morra-Gambit');
-    expect(de('Italian Game: Evans Gambit Declined')).toBe('Italienische Partie: Abgelehntes Evans-Gambit');
-    expect(de('French Defense: Modern Exchange Variation')).toBe('Französische Verteidigung: Moderne Abtauschvariante');
-    expect(de('Vienna Gambit, with Max Lange Defense')).toBe('Wiener Gambit, mit Max-Lange-Verteidigung');
+    const expected: Record<string, string> = {
+      'Sicilian Defense': 'Sizilianische Verteidigung',
+      'Sicilian Defense: Najdorf Variation, English Attack': 'Sizilianische Verteidigung: Najdorf-Variante, Englischer Angriff',
+      'Sicilian Defense: Smith-Morra Gambit Accepted': 'Sizilianische Verteidigung: Angenommenes Smith-Morra-Gambit',
+      'Italian Game: Evans Gambit Accepted': 'Italienische Partie: Angenommenes Evans-Gambit',
+      'Italian Game: Evans Gambit Declined': 'Italienische Partie: Abgelehntes Evans-Gambit',
+      'Englund Gambit Declined': 'Abgelehntes Englund-Gambit',
+      'Benko Gambit Accepted': 'Angenommenes Wolga-Gambit',
+      'Latvian Gambit Accepted': 'Angenommenes Lettisches Gambit',
+      'French Defense: Modern Exchange Variation': 'Französische Verteidigung: Moderne Abtauschvariante',
+      'Vienna Gambit, with Max Lange Defense': 'Wiener Gambit, mit Max-Lange-Verteidigung',
+      'Nimzo-Indian Defense: St. Petersburg Variation': 'Nimzowitsch-Indische Verteidigung: Sankt Petersburger Variante',
+    };
+    for (const [name, german] of Object.entries(expected)) expect(de(name)).toBe(german);
+  });
+
+  it('schneidet nichts ab, wenn der Text unter einem anderen Namen läuft', () => {
+    expect(de("Queen's Pawn Game: Accelerated London System")).toBe('Damenbauernspiel: Beschleunigtes Londoner System');
+    expect(de('London System: Poisoned Pawn Variation')).toBe('Londoner System: Variante mit dem vergifteten Bauern');
     expect(de('London System, with Be2')).toBe('Londoner System, mit LE2');
-    expect(de('Nimzo-Indian Defense: St. Petersburg Variation')).toBe('Nimzowitsch-Indische Verteidigung: Sankt Petersburger Variante');
+    expect(de("Queen's Gambit Declined: Tarrasch Defense")).toMatch(/: Tarrasch-Verteidigung$/);
+  });
+
+  it('besteht bei allen Namen aus Übersetzungen ganzer Teile', () => {
+    const texts = new Map(OPENING_TEXTS.map(t => [t.family, t.de]));
+    const whole = (part: string): string => translatePhrase(part) ?? part;
+    for (const name of allNames) {
+      const pieces = name.split(/([:,] )/); // Teil, Trenner, Teil, …
+      const candidates: string[] = [];
+      for (let n = pieces.length; n > 0; n -= 2) {
+        const head = pieces.slice(0, n).join('');
+        const first = texts.get(head) ?? (n === 1 ? FAMILIES[head] ?? whole(head) : undefined);
+        if (first) candidates.push(first + pieces.slice(n).map((p, i) => (i % 2 ? whole(p) : p)).join(''));
+      }
+      expect(candidates).toContain(de(name));
+      if (name.includes(', with ')) expect(de(name)).toMatch(/, (mit|with) /);
+    }
+  });
+
+  it('mischt Accepted und Declined nicht in deutsche Teile', () => {
+    for (const name of allNames) {
+      for (const part of de(name).split(/[:,] /)) {
+        if (/\b(Accepted|Declined)\b/.test(part)) expect(name.split(/[:,] /)).toContain(part);
+      }
+    }
   });
 
   it('lässt englisch, was kein sauberes Deutsch ergibt', () => {
@@ -246,16 +301,41 @@ describe('displayName', () => {
     expect(de("King's Pawn Game: Wayward Queen Attack")).toBe('Königsbauernspiel: Wayward Queen Attack');
   });
 
-  it('macht aus verschiedenen Namen nicht denselben', () => {
-    const names = [...new Set(book.all.map(o => o.name))];
-    // Einzige Ausnahme: Keene Defense / Keene’s Defense
-    expect(new Set(names.map(de)).size).toBeGreaterThanOrEqual(names.length - 1);
+  it('macht aus verschiedenen Eröffnungen nicht denselben Namen', () => {
+    const groups = new Map<string, string[]>();
+    for (const name of [...allNames].sort()) groups.set(de(name), [...(groups.get(de(name)) ?? []), name]);
+    expect([...groups.values()].filter(g => g.length > 1)).toEqual([
+      ["King's Gambit Declined: Keene Defense", "King's Gambit Declined: Keene's Defense"],
+      ['London System', "Queen's Pawn Game: London System"],
+    ]);
   });
 });
 
 describe('loadBook', () => {
   it('liefert beim zweiten Aufruf dasselbe Buch', async () => {
     expect(await loadBook()).toBe(book);
+  });
+
+  it('baut den Suchindex in der Leerlaufzeit in kleinen Scheiben', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    try {
+      const names = vi.fn(displayName);
+      const warm = createSearch(buildGraph(data), book.all, names);
+      expect(names).not.toHaveBeenCalled();
+      warm.warmUp();
+      expect(names).not.toHaveBeenCalled();
+      vi.advanceTimersToNextTimer();
+      expect(names.mock.calls.length).toBeGreaterThan(0);
+      expect(names.mock.calls.length).toBeLessThan(book.all.length);
+      // Eine Suche mittendrin vervollständigt den Index sofort und richtig.
+      expect(warm.search('najdorf', 1)[0].name).toBe('Sicilian Defense: Najdorf Variation');
+      expect(names).toHaveBeenCalledTimes(book.all.length);
+      vi.runAllTimers();
+      expect(names).toHaveBeenCalledTimes(book.all.length);
+      expect(warm.search('C41', 500)).toEqual(book.search('C41', 500));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('lässt sich nach einem Fehler erneut laden', async () => {

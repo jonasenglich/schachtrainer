@@ -6,7 +6,7 @@ const line = (s: string): string[] => s.split(' ');
 export const QUEEN_PAWN_TEXTS: OpeningText[] = [
   {
     family: "Queen's Gambit Declined",
-    de: 'Damengambit abgelehnt',
+    de: 'Abgelehntes Damengambit',
     side: 'black',
     main: line('d4 d5 c4 e6 Nc3 Nf6 Bg5 Be7 e3 O-O Nf3'),
     idea: 'Weiß greift mit dem C-Bauern den Bauern auf D5 an. Schwarz schlägt nicht, sondern stützt D5 mit dem Bauern auf E6. '
@@ -39,7 +39,7 @@ export const QUEEN_PAWN_TEXTS: OpeningText[] = [
   },
   {
     family: "Queen's Gambit Accepted",
-    de: 'Damengambit angenommen',
+    de: 'Angenommenes Damengambit',
     side: 'black',
     main: line('d4 d5 c4 dxc4 Nf3 Nf6 e3 e6 Bxc4 c5 O-O a6'),
     idea: 'Schwarz nimmt den Bauern auf C4, will ihn aber nicht behalten. Während Weiß ihn zurückholt, entwickelt Schwarz die Figuren und greift mit C5 das weiße Zentrum an. '

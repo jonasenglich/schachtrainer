@@ -37,6 +37,20 @@ export const FAMILIES: Record<string, string> = {
   "Van't Kruijs Opening": 'Van’t-Kruijs-Eröffnung',
 };
 
+/** Zusätzliche Suchwörter für alle Namen, die den englischen Teil enthalten. */
+export const SEARCH_ALIASES: [part: string, alias: string][] = [
+  ["Petrov's Defense", 'Petrow Petroff'],
+  ['Nimzo-Indian', 'Nimzoindische Verteidigung'],
+  ['Bogo-Indian', 'Bogoindische Verteidigung'],
+  ['Danish Gambit', 'Dänisches Gambit'],
+  ['Benko Gambit', 'Benkö-Gambit'],
+  ['Marshall Attack', 'Marshall-Gambit'],
+  ['Polish Opening', 'Polnische Eröffnung Orang-Utan'],
+  ['Grob Opening', 'Grob-Eröffnung'],
+  ['Nimzo-Larsen Attack', 'Larsen-Eröffnung'],
+  ['English', 'Engländer'],
+];
+
 export const NOUNS: Record<string, [string, Gender]> = {
   Variation: ['Variante', 'f'], Line: ['Variante', 'f'], Defense: ['Verteidigung', 'f'], Opening: ['Eröffnung', 'f'],
   Trap: ['Falle', 'f'], Attack: ['Angriff', 'm'], Counterattack: ['Gegenangriff', 'm'], Gambit: ['Gambit', 'n'],
@@ -110,6 +124,10 @@ export const PHRASES: Record<string, string> = {
   'Symmetrical Variation': 'Symmetrievariante', 'Modern Variations': 'Moderne Varianten',
   'Three Knights Game': 'Dreispringerspiel', 'St. Petersburg Variation': 'Sankt Petersburger Variante',
   'New York System': 'New Yorker System', 'New York Variation': 'New Yorker Variante',
+  'Neo-Catalan Declined': 'Neokatalanisch abgelehnt', 'Smith-Morra Declined': 'Abgelehntes Smith-Morra-Gambit',
+  'Réti Accepted': 'Angenommene Réti-Eröffnung', 'Poisoned Pawn Accepted': 'Vergifteter Bauer angenommen',
+  'Poisoned Pawn Variation Declined': 'Vergifteter Bauer abgelehnt', 'Double Gambit': 'Doppelgambit',
+  'Double Gambit Accepted': 'Angenommenes Doppelgambit',
   Accepted: 'angenommen', Declined: 'abgelehnt', Deferred: 'verzögert',
   Classical: 'Klassisch', Closed: 'Geschlossen', Open: 'Offen', Exchange: 'Abtausch', Advance: 'Vorstoß',
   Symmetrical: 'Symmetrisch', Traditional: 'Traditionell', Sicilian: 'Sizilianisch', 'Semi-Slav': 'Halbslawisch',
@@ -140,6 +158,6 @@ export const ENGLISH = new Set(`
   Return Reversed Rooks Sacrifice Scorpion Second Sharp Shuffle Shy Slow Small Snagglepuss Snail Snake Sodium Spike Storm
   Storming Swap Swiss Cheese Thunderbunny Toilet Tortoise Tour Transpositional Two Three Six Ultra Unicorn Valencian Venice Vulture
   Walk Wasp Wayward West Western Whip Wild Wimpy Wind Wing Woodchuck Wuss Young with and the of
-  Anglo Anti Franco Defense Gambit Attack Variation System Line Opening Frappe Mediterranean Netherlands Simul Special
+  Anglo Anti Defense Gambit Attack Variation System Line Opening Frappe Mediterranean Netherlands Simul Special
   King's Queen's Bishop's Knight's Lion's
 `.split(/\s+/).filter(Boolean));

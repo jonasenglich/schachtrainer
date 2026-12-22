@@ -1,6 +1,6 @@
 import type { Opening } from './types';
 import { toDisplaySan } from '../chess/notation';
-import { textFor } from './texts';
+import { OPENING_TEXTS } from './texts';
 import { ADJECTIVES, COMPOUNDS, ENGLISH, FAMILIES, INVARIANT, NOUNS, PHRASES, SPELLING, type Gender } from './nameWords';
 
 /** Familie = Name vor dem Doppelpunkt, ohne Zusatz wie „, with Bf5“. */
@@ -67,18 +67,22 @@ function phraseOrEnglish(phrase: string): string {
   return shown;
 }
 
+const textNames = new Map(OPENING_TEXTS.map(t => [t.family, t.de]));
 const cache = new Map<string, string>();
 
-/** Deutscher Anzeigename, soweit es sauberes Deutsch ergibt; der Rest bleibt englisch. */
+/**
+ * Deutscher Anzeigename, soweit es sauberes Deutsch ergibt; der Rest bleibt englisch.
+ * Ersetzt immer nur ganze Namensteile. `textFor` hilft hier nicht: Es findet Texte auch unter anderem Namen.
+ */
 export function displayName(o: Pick<Opening, 'name'>): string {
   let shown = cache.get(o.name);
   if (shown === undefined) {
-    const text = textFor(o.name);
-    const head = text?.family ?? familyOf(o.name);
-    const first = text?.de ?? FAMILIES[head] ?? phraseOrEnglish(head);
-    // Nach einem Text zu einer Variante („Sicilian Defense: Najdorf Variation“) geht es mit Komma weiter.
-    shown = first + o.name.slice(head.length)
-      .replace(/([:,] )([^:,]+)/g, (_, sep: string, part: string) => sep + phraseOrEnglish(part));
+    const pieces = o.name.split(/([:,] )/); // Teil, Trenner, Teil, …
+    let used = pieces.length;
+    while (used > 1 && !textNames.has(pieces.slice(0, used).join(''))) used -= 2;
+    const head = pieces.slice(0, used).join('');
+    shown = (textNames.get(head) ?? FAMILIES[head] ?? phraseOrEnglish(head))
+      + pieces.slice(used).map((p, i) => (i % 2 ? phraseOrEnglish(p) : p)).join('');
     cache.set(o.name, shown);
   }
   return shown;

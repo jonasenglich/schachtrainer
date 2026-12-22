@@ -1,11 +1,11 @@
 import type { Opening } from './types';
 import type { BookGraph } from './book';
-import { applyUci, squareIndex, startBoard, type MiniBoard } from './miniBoard';
+import { readMoves } from './bookMoves';
 import { displayName, familyOf } from './names';
+import { SEARCH_ALIASES } from './nameWords';
 import { OPENING_TEXTS } from './texts';
 
 const DEFAULT_LIMIT = 60;
-const LETTERS: Record<string, string> = { n: 'ns', b: 'bl', r: 'rt', q: 'qd', k: 'k' };
 
 /** Kleinschreibung ohne Akzente; Bindestriche und Satzzeichen trennen Wörter. */
 export function fold(s: string): string {
@@ -38,82 +38,80 @@ interface Doc {
   familySize: number;
 }
 
-/** 0 = kein Treffer, 1 = im Wort, 2 = am Wortanfang, 3 = ganzes Wort. */
-function hit(text: string, word: string): number {
-  if (text.includes(` ${word} `)) return 3;
-  if (text.includes(` ${word}`)) return 2;
-  return word.length >= 3 && text.includes(word) ? 1 : 0;
+/** Spätestens so viele Eröffnungen am Stück aufbereiten, damit Tippen und Scrollen flüssig bleiben. */
+const SLICE = 100;
+/** Zählen nur als Zusatz: „Spanische Eröffnung“ meint die Spanische Partie. */
+const OPTIONAL = new Set(['eroffnung', 'eroeffnung', 'partie', 'verteidigung', 'spiel', 'opening', 'game', 'defense', 'defence']);
+
+/** Suchwort ohne deutsche Endung, dazu ein Muster, das Wortgrenzen überspringt („carokann“). */
+interface Term { word: string; stem: string; glued: RegExp | null; optional: boolean }
+
+function parseTerms(query: string): Term[] {
+  const terms = fold(query).split(' ').filter(Boolean).map((word): Term => {
+    const stem = word.length >= 6 ? word.replace(/e[rsnm]?$/, '') : word;
+    return {
+      // Bei Beiwörtern sagt die Endung nichts: „Schottisches Spiel“ meint die Schottische Partie.
+      word: /(isch|t)$/.test(stem) ? stem : word,
+      stem,
+      glued: stem.length >= 5 ? new RegExp(` ${[...stem].join(' ?')}`) : null,
+      optional: OPTIONAL.has(word),
+    };
+  });
+  return terms.some(t => !t.optional) ? terms : terms.map(t => ({ ...t, optional: false }));
 }
 
-interface Spot { node: number; board: MiniBoard }
-
-/** Alle Schreibweisen eines Zuges, deutsch und englisch, klein und ohne x + # = -. */
-function notations(board: MiniBoard, uci: string): string[] {
-  const from = uci.slice(0, 2);
-  const to = uci.slice(2, 4);
-  const piece = board.squares[squareIndex(from)].toLowerCase();
-  if (piece === 'k' && from[0] === 'e' && 'gc'.includes(to[0]) && from[1] === to[1]) {
-    return [to[0] === 'g' ? 'oo' : 'ooo', uci];
-  }
-  if (piece === 'p') {
-    const promo = uci[4] ? [...LETTERS[uci[4]]] : [''];
-    return [uci, ...promo.map(p => (from[0] === to[0] ? '' : from[0]) + to + p)];
-  }
-  return [uci, ...[...LETTERS[piece]].flatMap(l => ['', from[0], from[1], from].map(d => l + d + to))];
+/** 0 = kein Treffer, 1 = im Wort, 2 = am Wortanfang ohne Endung, 3 = am Wortanfang wie getippt. */
+function hit(text: string, { word, stem, glued }: Term): number {
+  if (text.includes(` ${word}`)) return 3;
+  if (text.includes(` ${stem}`) || glued?.test(text)) return 2;
+  return stem.length >= 3 && text.includes(stem) ? 1 : 0;
 }
 
-/** Liest eine Zugfolge entlang des Buchs; null, wenn es keine ist oder sie das Buch verlässt. */
-function readMoves(graph: BookGraph, query: string): number[] | null {
-  const tokens = query.replace(/\d+\s*(\.+|…)/g, ' ').replace(/…/g, ' ').split(/[\s,]+/).filter(t => /[a-z0]/i.test(t));
-  let spots: Spot[] = [{ node: 0, board: startBoard() }];
-  let moved = false;
-  for (const [i, token] of tokens.entries()) {
-    const text = token.replace(/0/g, 'o').replace(/[-+#!?x:=]/gi, '').toLowerCase();
-    const complete = /[1-8][qrbndtls]?$|^ooo?$/.test(text);
-    if (!text || (!complete && (i === 0 || i < tokens.length - 1))) return null;
-    const next: (Spot & { pawn: boolean })[] = [];
-    for (const { node, board } of spots) {
-      for (const [uci, target] of graph.edges[node]) {
-        // Der letzte Zug darf beim Tippen noch unfertig sein.
-        if (!notations(board, uci).some(n => (complete ? n === text : n.startsWith(text)))) continue;
-        const pawn = board.squares[squareIndex(uci)].toLowerCase() === 'p';
-        next.push({ node: target, board: applyUci(board, uci)!, pawn });
-      }
-    }
-    if (next.length === 0) return null;
-    // „Bc4“ ist der Läufer, „bc4“ der Bauer – falls beides möglich ist.
-    const wanted = next.filter(s => s.pawn === /^[a-h]/.test(token));
-    spots = wanted.length > 0 ? wanted : next;
-    moved = true;
-  }
-  return moved ? spots.map(s => s.node) : null;
+/** Weitere Namen, unter denen man Eröffnungen sucht. */
+function aliasesFor(text: string): string {
+  return SEARCH_ALIASES.filter(([part]) => text.includes(part)).map(([, alias]) => searchText(alias)).join('');
 }
 
-export function createSearch(graph: BookGraph, all: Opening[]): (query: string, limit?: number) => Opening[] {
+export interface BookSearch {
+  search(query: string, limit?: number): Opening[];
+  /** Bereitet die Namenssuche in der Leerlaufzeit vor. */
+  warmUp(): void;
+}
+
+export function createSearch(graph: BookGraph, all: Opening[], germanName = displayName): BookSearch {
   const pathOf = new Map(graph.openings.map((o, i) => [o, graph.paths[i]]));
-  let docs: Doc[] | null = null;
+  const docs: Doc[] = [];
+  const seen = new Set<string>();
   let mains: Opening[] | null = null;
 
   const sizes = new Map<string, number>();
   for (const o of all) sizes.set(familyOf(o.name), (sizes.get(familyOf(o.name)) ?? 0) + 1);
   const size = (o: Opening): number => sizes.get(familyOf(o.name))!;
 
-  const buildDocs = (): Doc[] => {
-    const seen = new Set<string>();
-    return all.map(opening => {
+  /** Bereitet die nächsten Eröffnungen auf, höchstens bis `end`. */
+  const buildDocs = (end: number): void => {
+    for (const opening of all.slice(docs.length, end)) {
       const { name, eco } = opening;
-      const german = displayName(opening);
-      const repeat = seen.has(name);
-      seen.add(name);
-      return {
+      const german = germanName(opening);
+      const family = familyOf(name);
+      docs.push({
         opening,
-        family: searchText(familyOf(name)) + searchText(familyOf(german)),
-        full: `${searchText(name)}${searchText(german)} ${eco.toLowerCase()} `,
-        repeat,
+        family: searchText(family) + searchText(familyOf(german)) + aliasesFor(family),
+        full: `${searchText(name)}${searchText(german)}${aliasesFor(name)} ${eco.toLowerCase()} `,
+        repeat: seen.has(name),
         depth: name.split(/[:,]/).length - 1,
         familySize: size(opening),
-      };
-    });
+      });
+      seen.add(name);
+    }
+  };
+  // Safari kennt requestIdleCallback nicht; kurze Pausen zwischen den Scheiben genügen.
+  const warmUp = (): void => {
+    if (docs.length >= all.length) return;
+    setTimeout(() => {
+      buildDocs(docs.length + SLICE);
+      warmUp();
+    }, 20);
   };
 
   /** Eröffnungen mit eigenem Text, danach die übrigen Familien; jeweils die mit den meisten Varianten zuerst. */
@@ -131,9 +129,9 @@ export function createSearch(graph: BookGraph, all: Opening[]): (query: string, 
     return [...new Set([...texts, ...[...roots.values()].sort(bySize)])];
   };
 
-  return (query, limit = DEFAULT_LIMIT) => {
-    const words = fold(query).split(' ').filter(Boolean);
-    if (words.length === 0) return (mains ??= buildMains()).slice(0, limit);
+  const search = (query: string, limit = DEFAULT_LIMIT): Opening[] => {
+    const terms = parseTerms(query);
+    if (terms.length === 0) return (mains ??= buildMains()).slice(0, limit);
 
     const nodes = readMoves(graph, query);
     if (nodes) {
@@ -141,23 +139,28 @@ export function createSearch(graph: BookGraph, all: Opening[]): (query: string, 
       return all.filter(o => pathOf.get(o)!.some(n => ends.has(n))).slice(0, limit);
     }
 
-    docs ??= buildDocs();
+    buildDocs(all.length);
     const found: { doc: Doc; score: number }[] = [];
     for (const doc of docs) {
-      const { family, full } = doc;
       let inFull = 3;
       let inFamily = 3;
-      for (const word of words) {
-        inFull = Math.min(inFull, hit(full, word));
+      let bonus = 0;
+      for (const term of terms) {
+        if (term.optional) {
+          if (hit(doc.family, term) > 0) bonus++;
+          continue;
+        }
+        inFull = Math.min(inFull, hit(doc.full, term));
         if (inFull === 0) break;
-        inFamily = Math.min(inFamily, hit(family, word));
+        inFamily = Math.min(inFamily, hit(doc.family, term));
       }
-      // Ganze Wörter und Wortanfänge vor Treffern mitten im Wort, Familienname vor Variantenname.
-      if (inFull > 0) found.push({ doc, score: (inFull > 1 ? 2 : 0) + (inFamily > 1 ? 1 : 0) });
+      // Wortanfänge vor Treffern mitten im Wort, Familienname vor Variantenname, dann genaue Schreibweise und Zusatzwörter.
+      if (inFull > 0) found.push({ doc, score: (inFull > 1 ? 20 : 0) + (inFamily > 1 ? 10 : 0) + (inFull > 2 ? 5 : 0) + bonus });
     }
     // Danach Hauptnamen und große Familien zuerst, gleichnamige Zugfolgen später; `sort` ist stabil, also bleiben kurze Zugfolgen vorn.
     const rank = (a: Doc, b: Doc): number => a.depth - b.depth
       || Number(a.repeat) - Number(b.repeat) || (a.depth === 0 ? b.familySize - a.familySize : 0);
     return found.sort((a, b) => b.score - a.score || rank(a.doc, b.doc)).slice(0, limit).map(f => f.doc.opening);
   };
+  return { search, warmUp };
 }

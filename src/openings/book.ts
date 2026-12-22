@@ -72,7 +72,8 @@ export function buildGraph(data: BookData): BookGraph {
   return { openings, paths, edges, counts };
 }
 
-export function createBook(data: BookData): OpeningBook {
+/** `warmUp`: Namenssuche gleich in der Leerlaufzeit vorbereiten statt beim ersten Tippen. */
+export function createBook(data: BookData, warmUp = false): OpeningBook {
   const graph = buildGraph(data);
   const { openings, paths, edges, counts } = graph;
   const all = openings.slice().sort(byLength);
@@ -122,9 +123,12 @@ export function createBook(data: BookData): OpeningBook {
   };
   const lastNode = (history: string[]): number | undefined => walk(history)[history.length];
 
+  const names = createSearch(graph, all);
+  if (warmUp) names.warmUp();
+
   return {
     all,
-    search: createSearch(graph, all),
+    search: names.search,
     byId: id => ids.get(id) ?? null,
     nameOf(history) {
       const nodes = walk(history);
@@ -155,7 +159,7 @@ let loading: Promise<OpeningBook> | null = null;
 /** Lädt die Daten als eigenes Paket (offline vom Service Worker vorgehalten); nach einem Fehler erneut möglich. */
 export function loadBook(): Promise<OpeningBook> {
   loading ??= import('./data.json')
-    .then(m => createBook(m.default))
+    .then(m => createBook(m.default, true))
     .catch((err: unknown) => {
       loading = null;
       throw err;
