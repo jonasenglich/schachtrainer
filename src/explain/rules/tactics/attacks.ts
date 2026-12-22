@@ -32,6 +32,8 @@ export function fork(s: Scene): Motif | null {
   if (!confirms(s.out, loot.map((t) => t.square), s.to)) return null;
   if (s.out.known < 2 && loot.some((t) => attacks(s.board, t.square, s.to, s.enemy))) return null;
   const type = s.board.get(s.to as CSquare)!.type;
+  // Kann ein Ziel die angreifende Figur gegen eine gleich teure abtauschen, ist es keine Gabel.
+  if (loot.some((t) => VALUE[t.type] <= VALUE[type] && attacks(s.board, t.square, s.to, s.enemy))) return null;
   const real = type === 'n' || type === 'p';
   return {
     kind: 'fork', term: 'gabel',
@@ -77,6 +79,9 @@ function alignedBefore(s: Scene, front: Square, back: Square): boolean {
 function pin(s: Scene, slider: PieceType, front: Square, X: PieceType, back: Square, Y: PieceType, backLoose: boolean): Motif | null {
   const absolute = Y === 'k';
   if (!absolute && (!(Y === 'q' || Y === 'r') || !backLoose)) return null;
+  // Greift die hintere Figur auf derselben Linie zurück an, droht beim Wegziehen genauso der Angreifer verloren zu gehen.
+  const straight = s.to[0] === back[0] || s.to[1] === back[1];
+  if (VALUE[Y] <= VALUE[slider] && (Y === 'q' || straight)) return null;
   // Kann die „gefesselte“ Figur den Angreifer schlagen, ist es nur ein Abtauschangebot.
   if (attacks(s.board, front, s.to, s.enemy) && VALUE[X] <= VALUE[slider]) return null;
   const reply = s.next[0]?.move;
@@ -207,7 +212,11 @@ export function overload(s: Scene): Motif | null {
   const guard = back.move.from as Square;
   if (lost === s.to || back.move.piece === 'k' || hit.move.captured === 'p') return null;
   if (!attacks(s.before, guard, lost, s.enemy) || !attacks(s.before, guard, s.to, s.enemy)) return null;
+  // Könnte auch eine andere Figur zurückschlagen, hätte der Verteidiger keine zwei Aufgaben.
+  if (s.board.moves({ verbose: true }).some((m) => m.to === s.to && m.from !== guard)) return null;
   if (exchangeGain(s.ply.fen, lost, s.side) > 0 || exchangeGain(back.after, lost, s.side) <= 0) return null;
+  // Entsteht der Angriff auf die Figur erst durch den Zug (Abzug), liegt es nicht am Verteidiger.
+  if (!attacks(s.before, hit.move.from as Square, lost, s.side)) return null;
   if (s.out.delta + VALUE[move.captured] < 1) return null;
   return {
     kind: 'overload', term: 'ueberlastung', weight: 72, minLevel: 'fortgeschritten',

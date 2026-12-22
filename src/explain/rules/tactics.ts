@@ -6,11 +6,13 @@ import { exchangeGain, play, withTurn } from '../position';
 import type { MoveContext, Reason } from '../types';
 import { discovered, fork, lineMotifs, overload, removesDefender } from './tactics/attacks';
 import { kingSquare, outcome, replay, type Ply } from './tactics/line';
-import { isBackRankMate, newMateThreat } from './tactics/mates';
+import { backRank, newMateThreat } from './tactics/mates';
 import type { Motif, Scene } from './tactics/motif';
 
 /** Höchstens so viele eigene Züge bis zum Matt gelten als „kurz“. */
 const SHORT_MATE = 3;
+/** Unter 60: explain.ts nennt es dann nicht als „Nachteil“ eines guten Zugs. */
+const OLD_WEIGHT = 58;
 const PLIES = 2 + 2 * SHORT_MATE;
 
 /** Taktische Motive für den gespielten Zug (gut) und in der besten Antwort darauf (schlecht). */
@@ -24,7 +26,7 @@ function ownReasons(line: Ply[]): Reason[] {
   const ply = line[0];
   const to = ply.move.to as Square;
   if (ply.mate) {
-    const back = isBackRankMate(ply.after);
+    const back = backRank(ply.after) !== null;
     return [{
       kind: back ? 'back-rank-mate' : 'checkmate', polarity: 'good', weight: 100, squares: mateSquares(ply),
       text: `${sideName(ply.side)} setzt mit ${san(ply)} matt${back ? `: ${backRankText(ply)}` : ''}.`,
@@ -58,7 +60,7 @@ function replyReasons(line: Ply[]): Reason[] {
   const answer = `${who} antwortet ${san(ply)}`;
   const mate = shortMate(line, 1);
   if (mate) {
-    const back = isBackRankMate(mate.ply.after);
+    const back = backRank(mate.ply.after) !== null;
     const opened = back && opensBackRank(line);
     const text = opened
       ? `${cap(theOn(line[0].move.piece, line[0].move.from))} gibt die Grundreihe frei, und ${who} setzt mit ${san(ply)} matt.`
@@ -74,7 +76,8 @@ function replyReasons(line: Ply[]): Reason[] {
   }
   const out = motifs(line, 1, false).map((m) => {
     // Eine bloße Fesselung ohne Materialgewinn spricht nur schwach gegen den Zug.
-    const weight = m.kind === 'pin' && m.weight < 70 ? 35 : m.weight;
+    const own = m.kind === 'pin' && m.weight < 70 ? 35 : m.weight;
+    const weight = Math.min(own, wasThere(line, m.kind) ? OLD_WEIGHT : 100);
     return toReason({ ...m, weight }, 'bad', `${answer} ${m.reply}: ${m.body}.`);
   });
   if (!line.slice(2).some((p) => p.mate)) {
@@ -89,6 +92,14 @@ function replyReasons(line: Ply[]): Reason[] {
   return out;
 }
 
+/** Ging dieselbe Antwort mit demselben Motiv schon vor dem gespielten Zug? Dann hat er sie nur nicht verhindert. */
+function wasThere([played, reply]: Ply[], kind: string): boolean {
+  const { from, to, promotion } = reply.move;
+  const c = withTurn(played.fen, reply.side);
+  const old = c ? replay(c.fen(), [from + to + (promotion ?? '')], 1) : [];
+  return old.length > 0 && motifs(old, 0, false).some((m) => m.kind === kind);
+}
+
 /** Alle Motive des Halbzugs `i`; bei erzwungenem Matt zählt nur noch das Doppelschach. */
 function motifs(line: Ply[], i: number, mateFollows: boolean): Motif[] {
   const ply = line[i];
@@ -101,7 +112,9 @@ function motifs(line: Ply[], i: number, mateFollows: boolean): Motif[] {
   };
   const disc = discovered(s);
   if (mateFollows) return disc?.kind === 'double-check' ? [disc] : [];
-  return [disc, fork(s), ...lineMotifs(s), removesDefender(s), overload(s)].filter((m) => m !== null);
+  // Greift die abziehende Figur dabei selbst etwas an, sagt das schon das Abzugsschach.
+  const double = disc?.kind === 'discovered-check' ? null : fork(s);
+  return [disc, double, ...lineMotifs(s), removesDefender(s), overload(s)].filter((m) => m !== null);
 }
 
 function toReason(m: Motif, polarity: Reason['polarity'], text: string): Reason {
@@ -112,12 +125,13 @@ function toReason(m: Motif, polarity: Reason['polarity'], text: string): Reason 
 }
 
 const san = (p: Ply): string => toDisplaySan(p.move.san);
-const moves = (n: number): string => (n === 1 ? 'einem Zug' : `${n} Zügen`);
+const moves = (n: number): string => (n === 1 ? 'einem weiteren Zug' : `${n} weiteren Zügen`);
 const mateSquares = (p: Ply): Square[] => [p.move.to as Square, kingSquare(new Chess(p.after), other(p.side))];
 
 function backRankText(p: Ply): string {
-  const king = kingSquare(new Chess(p.after), other(p.side));
-  return `Der König auf ${sq(king)} steht auf der Grundreihe fest, denn eigene Figuren versperren ihm Fluchtfelder`;
+  const { king, blocked, covered } = backRank(p.after)!;
+  const rest = covered.length ? ` und ${list(covered.map(sq))} angegriffen ${covered.length > 1 ? 'sind' : 'ist'}` : '';
+  return `Der König auf ${sq(king)} kommt nicht von der Grundreihe weg, weil eigene Figuren auf ${list(blocked.map(sq))} im Weg stehen${rest}`;
 }
 
 /** Endet die Variante nach Halbzug `i` in einem kurzen Matt für dessen Seite? `count`: weitere eigene Züge. */

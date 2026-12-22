@@ -39,7 +39,8 @@
 .op-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .op-name { font-size: 17px; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
 .op-moves { font-size: 14px; line-height: 1.35; color: #b3bac4; }
-.op-row .op-moves { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Züge nie abschneiden: Bei gleichem Namen unterscheiden sich Varianten oft erst im letzten Zug. */
+.op-row .op-moves { overflow-wrap: break-word; }
 .op-dubious {
   display: inline-block;
   padding: 1px 8px;

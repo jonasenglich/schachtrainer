@@ -1,8 +1,9 @@
 import { Chess, type Move, type Square as CSquare } from 'chess.js';
 import { toDisplaySan } from '../chess/notation';
+import type { Square } from '../core/squares';
 import { a, list, noun, other, sideName, sq, the } from './german';
-import { VALUE, hanging, play } from './position';
-import type { PieceType, Side } from './types';
+import { VALUE, exchangeGain, hanging, play } from './position';
+import type { MoveContext, PieceType, Side } from './types';
 
 // ---- Materialbilanz -------------------------------------------------------
 
@@ -41,6 +42,15 @@ export function balance(fromFen: string, toFen: string, side: Side): Balance {
   return { value: sum(won) - sum(lost) + fresh(own.fresh) - fresh(opp.fresh), won, lost, newOwn: own.fresh, newOpp: opp.fresh };
 }
 
+/** Dieselbe Bilanz, wenn die Seite direkt vor der Folge schon `piece` verloren hat (Zurückschlagen). */
+export function withLostBefore(b: Balance, piece: PieceType): Balance {
+  const won = [...b.won];
+  const lost = [...b.lost];
+  const same = won.findIndex((t) => t === piece || (VALUE[t] === 3 && VALUE[piece] === 3));
+  if (same >= 0) won.splice(same, 1); else lost.push(piece);
+  return { ...b, won, lost, value: b.value - VALUE[piece] };
+}
+
 const PLURAL: Record<PieceType, string> = { p: 'Bauern', n: 'Springer', b: 'Läufer', r: 'Türme', q: 'Damen', k: 'Könige' };
 const NUMBER = ['', '', 'zwei', 'drei', 'vier', 'fünf', 'sechs', 'sieben', 'acht'];
 
@@ -59,8 +69,12 @@ export function balanceSentence(b: Balance, side: Side, intro = 'Am Ende dieser 
       : balanceSentence({ value: -b.value, won: b.lost, lost: b.won, newOwn: b.newOpp, newOpp: [] }, other(side), intro);
   }
   const start = `${intro} hat ${sideName(side)}`;
+  const fresh = TYPES.filter((t) => b.newOwn.includes(t)).map((t) => {
+    const n = b.newOwn.filter((x) => x === t).length;
+    return n === 1 ? a(t, 'akk').replace(' ', t === 'q' ? ' neue ' : ' neuen ') : `${NUMBER[n]} neue ${PLURAL[t]}`;
+  });
   const won = [
-    ...b.newOwn.map((t) => a(t, 'akk').replace(' ', t === 'q' ? ' neue ' : ' neuen ')),
+    ...fresh,
     ...(b.won.length ? [pieces(b.won)] : []),
   ];
   if (!won.length && !b.lost.length) return null;
@@ -90,9 +104,11 @@ function outlook(fen: string): { gain: number; loss: number } {
     sans.some((s) => s.includes('=')) ? VALUE.q - VALUE.p : 0,
     fen.split(' ')[3] === '-' ? 0 : 1,
   );
-  if (!c.isCheck()) return { gain, loss: hanging(fen, me)[0]?.gain ?? 0 };
-  let loss = Infinity;
-  for (const m of c.moves({ verbose: true })) {
+  const hung = c.isCheck() ? null : hanging(fen, me)[0];
+  if (hung === undefined) return { gain, loss: 0 };
+  // Am Zug kann man die angegriffene Figur meist noch wegziehen, im Schach zählt jeder legale Zug.
+  let loss = hung ? hung.gain : Infinity;
+  for (const m of c.moves({ verbose: true, ...(hung ? { square: hung.square as CSquare } : {}) })) {
     const back = m.captured ? VALUE[m.captured] : 0;
     loss = Math.min(loss, Math.max(0, (hanging(m.after, me)[0]?.gain ?? 0) - back));
     if (loss === 0) break;
@@ -105,6 +121,14 @@ function isQuiet(fen: string): boolean {
   if (hanging(fen, 'w').length || hanging(fen, 'b').length) return false;
   const { gain, loss } = outlook(fen);
   return gain === 0 && loss === 0;
+}
+
+/** Schlägt auf `square` mit der billigsten Figur zurück, wenn sich das lohnt; sonst null. */
+function retake(c: Chess, square: string): Move | null {
+  if (exchangeGain(c.fen(), square as Square, c.turn()) <= 0) return null;
+  const by = c.moves({ verbose: true }).filter((m) => m.to === square && (!m.promotion || m.promotion === 'q'))
+    .sort((x, y) => VALUE[x.piece] - VALUE[y.piece])[0];
+  return by ? c.move(by.san) : null;
 }
 
 export interface Line {
@@ -138,17 +162,25 @@ export function followLine(fen: string, ucis: string[], side: Side): Line | null
   if (c.isCheckmate()) return { ...line, mate: other(c.turn()) };
   if (c.isGameOver()) return line;
 
+  // Bricht die Folge mitten im Tausch ab, zählt das naheliegende Zurückschlagen für die Bilanz noch mit.
+  let last: Move = steps[steps.length - 1];
+  for (let i = 0; i < 4 && last.captured; i++) {
+    const back = retake(c, last.to);
+    if (!back) break;
+    last = back;
+  }
+  if (c.isGameOver()) return line;
   const end = c.fen();
   const total = balance(fen, end, side);
   const { gain, loss } = outlook(end);
   const mine = c.turn() === side;
   const lo = total.value - (mine ? loss : gain);
   const hi = total.value + (mine ? gain : loss);
-  if (gain === 0 && loss === 0) return { ...line, lo, hi, settled: total, quietEnd: true };
+  if (gain === 0 && loss === 0) return { ...line, lo, hi, settled: total, quietEnd: last === steps[steps.length - 1] };
 
-  const last = steps.slice(0, -1).reverse().find((m) => isQuiet(m.after));
-  if (!last) return { ...line, lo, hi };
-  const b = balance(fen, last.after, side);
+  const calm = steps.slice(0, -1).reverse().find((m) => isQuiet(m.after));
+  if (!calm) return { ...line, lo, hi };
+  const b = balance(fen, calm.after, side);
   const holds = b.value > 0 ? lo > 0 : b.value < 0 ? hi < 0 : lo <= 0 && hi >= 0 && !b.won.length && !b.lost.length;
   return { ...line, lo, hi, settled: holds ? b : null };
 }
@@ -201,11 +233,39 @@ function sentence(m: Move, last: Move | null, index: number): string {
   return index % 3 === 2 ? `Danach zieht ${me} ${it} nach ${to}${end}` : say(me, `zieht ${it} nach ${to}`);
 }
 
+/** Bilanz aus Sicht der Seite, die mehr davon hat. */
+function plusSentence(b: Balance, side: Side, intro?: string): string | null {
+  return b.value < 0 && !b.newOwn.length
+    ? balanceSentence({ value: -b.value, won: b.lost, lost: b.won, newOwn: b.newOpp, newOpp: b.newOwn }, other(side), intro)
+    : balanceSentence(b, side, intro);
+}
+
+/** Folge nach dem gespielten Zug; was er (und beim Zurückschlagen der Zug davor) geschlagen hat, zählt mit. */
+function narrateAfter(played: Pick<MoveContext, 'fen' | 'uci' | 'prev'>, pv: string[], maxPlies: number): string[] {
+  const side: Side = played.fen.split(' ')[1] === 'b' ? 'b' : 'w';
+  const line = followLine(played.fen, [played.uci, ...pv.slice(0, maxPlies)], side);
+  if (!line || line.steps.length < 2) return [];
+  const [first, ...steps] = line.steps;
+  const out = steps.map((m, i) => sentence(m, steps[i - 1] ?? first, i));
+  if (!line.quietEnd || !line.settled) return out;
+  const before = first.captured ? played.prev?.captured : null;
+  // Der Gegner hat davor woanders geschlagen: Dann beginnt die Bilanz mitten in der Abwicklung.
+  if (before && played.prev!.uci.slice(2, 4) !== first.to) return out;
+  const intro = before ? 'Am Ende dieser Folge, den Tausch davor mitgerechnet,'
+    : first.captured || first.promotion ? 'Am Ende dieser Folge, den gespielten Zug mitgerechnet,' : undefined;
+  const text = plusSentence(before ? withLostBefore(line.settled, before) : line.settled, side, intro);
+  return text ? [...out, text] : out;
+}
+
 /**
  * Zugfolge in ganzen deutschen Sätzen, ein Satz je Zug (höchstens maxPlies). Dazu am Ende die Materialbilanz,
  * wenn die Schlussstellung ruhig ist und sich gegenüber dem Anfang etwas geändert hat.
+ * `played`: der Zug, der zu `fen` geführt hat; hat er geschlagen, gehört das in die Bilanz.
  */
-export function narrateLine(fen: string, pv: string[], maxPlies = 4): string[] {
+export function narrateLine(
+  fen: string, pv: string[], maxPlies = 4, played?: Pick<MoveContext, 'fen' | 'uci' | 'prev'>,
+): string[] {
+  if (played) return narrateAfter(played, pv, maxPlies);
   const side: Side = fen.split(' ')[1] === 'b' ? 'b' : 'w';
   const line = followLine(fen, pv.slice(0, maxPlies), side);
   if (!line?.steps.length) return [];
@@ -214,10 +274,7 @@ export function narrateLine(fen: string, pv: string[], maxPlies = 4): string[] {
   // Halbzugzähler 0: Der Zug davor kann ein Schlagen gewesen sein, dann begänne die Bilanz mitten im Tausch.
   const midExchange = !!steps[0].captured && fen.split(' ')[4] === '0';
   if (line.quietEnd && line.settled && !midExchange) {
-    const b = line.settled;
-    const text = b.value < 0 && !b.newOwn.length
-      ? balanceSentence({ value: -b.value, won: b.lost, lost: b.won, newOwn: b.newOpp, newOpp: b.newOwn }, other(side))
-      : balanceSentence(b, side);
+    const text = plusSentence(line.settled, side);
     if (text) out.push(text);
   }
   return out;

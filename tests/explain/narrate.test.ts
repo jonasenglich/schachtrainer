@@ -16,6 +16,8 @@ test('Dame schlägt den hängenden Läufer: Zugfolge mit Bilanz', () => {
     'Danach zieht Schwarz die Dame nach D6 (DD6).',
     'Weiß zieht den Bauern nach E4 (E4).',
     'Dann spielt Schwarz den Bauern nach C6 (C6).',
+    // Der angegriffene Springer auf D5 kann noch wegziehen: Die Bilanz steht fest.
+    'Am Ende dieser Folge hat Schwarz einen Läufer gewonnen und dafür nur einen Bauern gegeben.',
   ]);
   expect(tell(after('d4 d5 Nc3 Qd6 Bf4'), 'Qxf4 Nxd5 Qd6 e4').at(-1))
     .toBe('Am Ende dieser Folge hat Schwarz einen Läufer gewonnen und dafür nur einen Bauern gegeben.');
@@ -89,7 +91,48 @@ test('Bilanz: Umwandlung und Qualität', () => {
   const promo = balance('8/P7/8/8/8/8/k7/4K3 w - - 0 1', 'Q7/8/8/8/8/8/k7/4K3 b - - 0 1', 'w');
   expect(promo.value).toBe(8);
   expect(balanceSentence(promo, 'w')).toBe('Am Ende dieser Folge hat Weiß eine neue Dame bekommen.');
+  const two = balance('8/PP6/8/8/8/8/k7/4K3 w - - 0 1', 'QQ6/8/8/8/8/8/k7/4K3 b - - 0 1', 'w');
+  expect(balanceSentence(two, 'w')).toBe('Am Ende dieser Folge hat Weiß zwei neue Damen bekommen.');
   const quality = balance('4k3/8/8/8/8/8/8/R3K1b1 w - - 0 1', '4k3/8/8/8/8/8/8/4K3 w - - 0 1', 'w');
   expect(balanceSentence(quality, 'w')).toBe('Am Ende dieser Folge hat Weiß die Qualität verloren (Turm gegen Läufer).');
   expect(pieces(['q', 'p', 'p', 'r'])).toBe('eine Dame, einen Turm und zwei Bauern');
+});
+
+describe('Bilanz zählt mit, was der gespielte Zug geschlagen hat', () => {
+  /** Zugfolge nach dem letzten Zug von `before`; dieser und der Zug davor gehen in die Bilanz ein. */
+  const played = (start: string, before: string, line: string): string[] => {
+    const c = new Chess(start);
+    const ms = before.split(' ').map((s) => c.move(s));
+    const [prev, last] = [ms.at(-2), ms.at(-1)!];
+    return narrateLine(c.fen(), uci(c.fen(), line), 6, {
+      fen: last.before, uci: last.from + last.to + (last.promotion ?? ''),
+      prev: prev ? { uci: prev.from + prev.to, captured: prev.captured ?? null } : null,
+    });
+  };
+  const FORK = 'rnbqkb1r/pppp1ppp/8/4p3/2B1n3/2N5/PPPP1PPP/R1BQK1NR w KQkq - 0 4';
+
+  test('Springer geschlagen, danach Springer verloren: kein Springergewinn für den Gegner', () => {
+    const out = played(FORK, 'Nxe4', 'd5 Bd3 dxe4 Bxe4 Bd6 Nf3');
+    expect(out.join(' ')).not.toContain('Schwarz einen Springer gewonnen');
+    expect(out.at(-1)).toBe('Am Ende dieser Folge, den gespielten Zug mitgerechnet, hat Weiß einen Bauern gewonnen.');
+  });
+  test('der gespielte Zug hat zurückgeschlagen: auch der Verlust davor zählt', () => {
+    const fen = 'rnbqkb1r/pppp1ppp/5n2/4p3/2B1P3/2N5/PPPP1PPP/R1BQK1NR b KQkq - 0 3';
+    const out = played(fen, 'Nxe4 Nxe4', 'd5 Bd3 dxe4 Bxe4 Bd6 Nf3');
+    // Bauer E4 und Springer gegen Springer und Bauer: ausgeglichen, also keine Bilanz.
+    expect(out).toHaveLength(6);
+    const spanish = played(new Chess().fen(), 'e4 e5 Nf3 Nc6 Bb5 a6 Bxc6 bxc6', 'Nxe5 d6 Nf3');
+    expect(spanish.at(-1)).toBe('Am Ende dieser Folge, den Tausch davor mitgerechnet, hat Weiß einen Bauern gewonnen.');
+  });
+  test('erste Antwort schlägt auf dem Zielfeld zurück', () => {
+    expect(played('4k3/6p1/7p/8/8/8/3B4/4K3 w - - 0 1', 'Bxh6', 'gxh6 Kf2')).toEqual([
+      'Schwarz schlägt mit dem Bauern zurück und nimmt den Läufer auf H6 (gxH6).',
+      'Dann spielt Weiß den König nach F2 (KF2).',
+      'Am Ende dieser Folge, den gespielten Zug mitgerechnet, hat Schwarz einen Läufer gewonnen und dafür nur einen Bauern gegeben.',
+    ]);
+  });
+  test('ruhiger Zug: Bilanz wie bisher', () => {
+    expect(played(new Chess().fen(), 'd4 d5 Nc3 Qd6 Bf4', 'Qxf4 Nxd5 Qd6 e4').at(-1))
+      .toBe('Am Ende dieser Folge hat Schwarz einen Läufer gewonnen und dafür nur einen Bauern gegeben.');
+  });
 });

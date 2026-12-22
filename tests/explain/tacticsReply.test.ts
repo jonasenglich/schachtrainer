@@ -36,3 +36,12 @@ test.each([
 test('ohne Variante keine Aussage über die Antwort', () => {
   expect(reasons('4r1k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1', 'a1a7')).toEqual([]);
 });
+
+test('Taktik, die schon vor dem Zug ging, zählt nicht als sein Nachteil (unter 60)', () => {
+  // LH3 mit Spieß war schon vor KF8 möglich.
+  const old = reasons('4r1k1/pp1n1pp1/2p5/8/1P4r1/P5P1/2K5/5B2 b - - 0 26', 'g8f8', 'f1h3 g4g3 h3d7 e8e2').find((r) => r.kind === 'skewer');
+  expect(old!.weight).toBeLessThan(60);
+  // Die Gabel auf C2 geht erst, seit die Dame das Feld nicht mehr deckt.
+  const fresh = reasons('4k3/8/8/8/1n6/8/3Q3P/R3K3 w - - 0 1', 'd2h6', 'b4c2 e1f2 c2a1').find((r) => r.kind === 'fork');
+  expect(fresh!.weight).toBeGreaterThanOrEqual(60);
+});

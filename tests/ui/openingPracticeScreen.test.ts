@@ -51,7 +51,9 @@ const opening = (name: string, ...san: string[]): Opening => {
   return { id: moves.join(' '), eco: 'C50', name, moves };
 };
 const ITALIAN = opening('Italian', 'e4', 'e5', 'Nf3', 'Nc6', 'Bc4');
-const SPANISH = opening('Spanish', 'e4', 'e5', 'Nf3', 'Nc6', 'Bb5', 'a6');
+const SPANISH = opening('Spanish', 'e4', 'e5', 'Nf3', 'Nc6', 'Bb5');
+const SPANISH_A6 = opening('Spanish: Morphy', 'e4', 'e5', 'Nf3', 'Nc6', 'Bb5', 'a6', 'Ba4');
+const SPANISH_A6_2 = opening('Spanish: Exchange', 'e4', 'e5', 'Nf3', 'Nc6', 'Bb5', 'a6', 'Ba4', 'b5');
 
 function makeBook(all: Opening[]): OpeningBook {
   return {
@@ -108,7 +110,7 @@ beforeEach(() => {
   localStorage.clear();
   root = document.createElement('div');
   document.body.replaceChildren(root);
-  m.book = makeBook([ITALIAN, SPANISH]);
+  m.book = makeBook([ITALIAN, SPANISH, SPANISH_A6, SPANISH_A6_2]);
   m.loadFails = false;
   go.mockReset();
   m.stop.mockClear();
@@ -159,7 +161,10 @@ describe('openingPracticeScreen', () => {
   });
 
   test('wrong move: explains, shows the reply, hides the solution, then retry', async () => {
-    m.explainMove.mockReturnValue(explanation('mistake', { short: 'Darum. Besser war LC4.', threat: { from: 'd8', to: 'h4' } }));
+    m.explainMove.mockReturnValue(explanation('mistake', {
+      why: ['Darum.', 'Der Bauer kommt nicht nach E4.', 'Die KI erwartet danach: 1… E5.'],
+      refutation: ['Schwarz spielt DH4+.', 'Danach spielt Weiß E4.'], threat: { from: 'd8', to: 'h4' },
+    }));
     await setup();
     move('f2', 'f3');
     expect(status()).toBe('F3 ist hier nicht der Buchzug.');
@@ -168,7 +173,7 @@ describe('openingPracticeScreen', () => {
     expect(m.focus.mock.calls[0][0]).toEqual([START_FEN, after]);
     report(12, ['e7e5']);
     expect(m.explainMove.mock.calls[0][0]).toMatchObject({
-      fen: START_FEN, uci: 'f2f3', prev: null, history: [], level: 'einsteiger', theory: null,
+      fen: START_FEN, uci: 'f2f3', prev: null, history: [], level: 'einsteiger', theory: null, hideBetter: true,
       before: { depth: 12 }, after: { depth: 12, fen: after },
     });
     expect(panel()).toBe('F3: mistake – Darum.');
@@ -182,7 +187,7 @@ describe('openingPracticeScreen', () => {
     expect(panel()).toBe('');
     move('e2', 'e4');
     expect(status()).toBe('Richtig: E4.');
-    const card = loadProgress()[cardKey(START_FEN)];
+    const card = loadProgress()[cardKey(START_FEN, 'e2e4')];
     expect(card).toMatchObject({ box: 0, seen: 1, misses: 1 }); // nur der erste Versuch zählt
   });
 
@@ -197,12 +202,12 @@ describe('openingPracticeScreen', () => {
   });
 
   test.each([
-    ['good', 'D4 ist spielbar, aber nicht der gelernte Zug.'],
-    ['best', 'D4 findet die KI sehr gut. Es ist nur nicht der gelernte Zug.'],
+    ['good', 'H4 ist spielbar, aber nicht der gelernte Zug.'],
+    ['best', 'H4 findet die KI sehr gut. Es ist nur nicht der gelernte Zug.'],
   ] as const)('honest about a %s move outside the book', async (category, text) => {
     m.explainMove.mockReturnValue(explanation(category));
     await setup();
-    move('d2', 'd4');
+    move('h2', 'h4');
     report(12);
     expect(status()).toBe(text);
     expect(q('svg.arrows .arrow.threat')).toBeNull();
@@ -216,7 +221,7 @@ describe('openingPracticeScreen', () => {
     expect(q('svg.arrows .arrow.best')).not.toBeNull();
     expect(m.focus.mock.calls.at(-1)![0]).toEqual([START_FEN, play('e4').fen]);
     report(12);
-    expect(m.explainMove.mock.calls.at(-1)![0]).toMatchObject({ uci: 'e2e4', theory: 'DE Italian' });
+    expect(m.explainMove.mock.calls.at(-1)![0]).toMatchObject({ uci: 'e2e4', theory: 'DE Italian', hideBetter: false });
     move('e2', 'e4');
     expect(q('svg.arrows')).toBeNull();
     expect(panel()).toBe('');
@@ -240,7 +245,13 @@ describe('openingPracticeScreen', () => {
     move('g1', 'f3');
     await tick(REPLY_DELAY);
     move('f1', 'b5');
-    expect(status()).toContain('LB5 ist auch Theorie');
+    expect(status()).toBe('Hier ist ein anderer Zug gesucht. LB5 ist aber auch Theorie.');
+    expect(q('[data-testid="practice-reply"]')!.textContent).toBe('DE Spanish'); // der Name steht unter dem Brett
+    m.explainMove.mockReturnValue(explanation('good', { why: ['Das ist Eröffnungstheorie: DE Spanish.', 'Auf C4 stünde er besser.'] }));
+    report(12);
+    expect(m.explainMove.mock.calls.at(-1)![0]).toMatchObject({ uci: 'f1b5', theory: 'DE Spanish', hideBetter: true });
+    expect(panel()).toBe('LB5: good – Das ist Eröffnungstheorie: DE Spanish.');
+    expect(q('[data-testid="practice-reply"]')!.textContent).toBe('');
     expect(q('.hl-wrong')).toBeNull();
     expect(Object.values(loadProgress())).toHaveLength(2);
     click('retry');
@@ -248,8 +259,9 @@ describe('openingPracticeScreen', () => {
     click('continue-theory');
     await tick(REPLY_DELAY);
     expect(status()).toContain('Schwarz spielt A6.');
-    await tick(REPLY_DELAY);
-    expect(q('[data-testid="practice-result"]')!.textContent).toContain('2 von 2');
+    move('b5', 'a4');
+    await tick(2 * REPLY_DELAY);
+    expect(q('[data-testid="practice-result"]')!.textContent).toContain('3 von 3');
   });
 
   test('tip names the piece, then the square, and counts as not known', async () => {
@@ -260,7 +272,7 @@ describe('openingPracticeScreen', () => {
     expect(status()).toBe('Tipp: Bauer nach E4.');
     expect(q('[data-action="tip"]')!.hasAttribute('disabled')).toBe(true);
     move('e2', 'e4');
-    expect(loadProgress()[cardKey(START_FEN)]).toMatchObject({ box: 0, misses: 1, seen: 1 });
+    expect(loadProgress()[cardKey(START_FEN, 'e2e4')]).toMatchObject({ box: 0, misses: 1, seen: 1 });
   });
 
   test('missed positions are listed and can be shown on the board', async () => {
@@ -346,6 +358,26 @@ describe('openingPracticeScreen', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     await setup();
     expect(q('[data-testid="practice-problem"]')!.textContent).toContain('nicht geladen');
+  });
+
+  test('the back button leads to the list', async () => {
+    await setup();
+    expect(q('.topbar .back')!.textContent).toBe('‹ Eröffnungen');
+    q('.topbar .back')!.click();
+    expect(go).toHaveBeenCalledWith('openings');
+  });
+
+  test('practises the main line of the text, not only the moves of the book entry', async () => {
+    const scandi = opening('Scandinavian Defense', 'e4', 'd5');
+    m.book = makeBook([scandi]);
+    await setup({ id: scandi.id, side: 'black' });
+    await tick(REPLY_DELAY);
+    move('e7', 'd5'); // geht nicht
+    move('d7', 'd5');
+    await tick(REPLY_DELAY);
+    expect(status()).toBe('Weiß spielt exD5. Du bist dran.');
+    move('d8', 'd5');
+    expect(status()).toBe('Richtig: DxD5.');
   });
 
   test('unmount cleans up timers and engine', async () => {

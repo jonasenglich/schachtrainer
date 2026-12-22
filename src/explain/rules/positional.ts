@@ -4,6 +4,8 @@ import { fileIndex, isLightSquare, rankIndex, squareAt, type Square } from '../.
 import { cap, other, sideName, sq, the, theOn } from '../german';
 import { VALUE, exchangeGain, play, withTurn } from '../position';
 import type { MoveContext, PieceType, Reason, Side } from '../types';
+import { isOpening } from './opening';
+import { lostInLine } from './pvFate';
 
 interface Facts {
   ctx: MoveContext;
@@ -95,7 +97,8 @@ function opensFile(f: Facts): Reason | null {
 
 function passedPawn(f: Facts): Reason | null {
   if (f.move.promotion || f.pawnCanTake) return null;
-  const mine = pawns(f.after, f.me).filter((s) => isPassed(f.after, s, f.me) && exchangeGain(f.ctx.fenAfter, s, f.opp) === 0);
+  const mine = pawns(f.after, f.me).filter((s) => isPassed(f.after, s, f.me) && exchangeGain(f.ctx.fenAfter, s, f.opp) === 0
+    && !lostInLine(f.ctx, s, 8));
   if (f.type === 'p' && !f.move.captured && isPassed(f.before, f.from, f.me)) {
     if (!mine.includes(f.to)) return null;
     const left = 8 - relRank(f.to, f.me);
@@ -104,6 +107,8 @@ function passedPawn(f: Facts): Reason | null {
       text: `Der Freibauer rückt vor. Bis zur Umwandlung ${left === 1 ? 'fehlt ihm nur noch ein Feld' : `fehlen ihm noch ${left} Felder`}.`,
     };
   }
+  // Solange noch entwickelt wird, ist ein Freibauer nie der eigentliche Grund
+  if (isOpening(f.before)) return null;
   const fresh = mine.filter((s) => !isPassed(f.before, s === f.to && f.type === 'p' ? f.from : s, f.me))
     .sort((x, y) => relRank(y, f.me) - relRank(x, f.me))[0];
   if (!fresh || !pawns(f.later, f.me).some((s) => s[0] === fresh[0] && isPassed(f.later, s, f.me))) return null;

@@ -54,9 +54,18 @@ describe('Freibauer', () => {
       text: 'Der Bauer auf D4 ist jetzt ein Freibauer: Vor ihm steht auf seiner Linie und den Linien daneben kein gegnerischer Bauer mehr.',
     }));
   });
+  test('in der Eröffnung ist ein neuer Freibauer nicht der Grund für den Zug', () => {
+    expect(run('rnb1kb1r/1p3ppp/p3P3/3p2B1/3N4/q7/P1PQ2PP/1R2KB1R b Kkq - 0 12', 'f7e6')).toEqual([]);
+    expect(kinds(run('rnb1kb1r/pp3ppp/4pn2/2pp4/3P1B2/2P1PN2/Pq1N1PPP/1R1QKB1R b Kkq - 1 7', 'b2a2'))).not.toContain('passed-pawn');
+  });
   test('rückt vor', () => {
     expect(both('6k1/8/8/3P4/8/8/8/3K4 w - - 0 40', 'd5d6')[0].text).toBe('Der Freibauer rückt vor. Bis zur Umwandlung fehlen ihm noch 2 Felder.');
     expect(both('6k1/8/3P4/8/8/8/8/3K4 w - - 0 40', 'd6d7')[0].text).toBe('Der Freibauer rückt vor. Bis zur Umwandlung fehlt ihm nur noch ein Feld.');
+  });
+  test('geht erst etwas später verloren: auch kein Lob', () => {
+    const fen = '8/pp3pkp/6p1/3P4/8/1P3P2/P4KPP/8 w - - 0 30';
+    expect(kinds(both(fen, 'd5d6'))).toContain('passed-pawn-advance');
+    expect(both(fen, 'd5d6', ['g7f6', 'f2g3', 'f6e6', 'g3g4', 'e6d6'])).toEqual([]);
   });
   test('wird einfach geschlagen: kein Lob', () => expect(both('8/3k4/8/3P4/8/8/8/3K4 w - - 0 40', 'd5d6')).toEqual([]));
   test('Umwandlung gehört anderen Regeln', () => expect(kinds(both('8/3P2k1/8/8/8/8/8/3K4 w - - 0 40', 'd7d8q'))).not.toContain('passed-pawn-advance'));

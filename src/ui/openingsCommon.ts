@@ -3,7 +3,6 @@ import { toDisplaySan } from '../chess/notation';
 import type { Orientation } from '../core/types';
 import type { PieceType } from '../explain/types';
 import type { OpeningBook } from '../openings/book';
-import { learnedShare } from '../openings/progress';
 import { textFor } from '../openings/texts';
 import type { Opening, OpeningText } from '../openings/types';
 import { h } from './dom';
@@ -63,11 +62,11 @@ export function moveLabel(p: Ply, forceNumber = false): string {
 }
 
 const labels = new Map<string, string>();
-/** Zugfolge einer Eröffnung zum Lesen, z. B. „1. E4 C5 2. SF3“. */
+/** Zugfolge einer Eröffnung zum Lesen, z. B. „1. E4 C5 2. SF3“; die Zugnummer bleibt beim Umbruch am Zug. */
 export function movesLabel(o: Opening): string {
   let s = labels.get(o.id);
   if (s === undefined) {
-    s = playLine(o.moves).map((p) => moveLabel(p)).join(' ');
+    s = playLine(o.moves).map((p) => moveLabel(p).replace('. ', '.\u00a0')).join(' ');
     labels.set(o.id, s);
   }
   return s;
@@ -78,30 +77,64 @@ export function sideOf(o: Opening): Orientation {
   return textFor(o.name)?.side ?? (o.moves.length % 2 === 1 ? 'white' : 'black');
 }
 
+/** Eine Lernkarte: Stellung und der Zug, den man dort spielen soll. */
+export interface LineCard { fen: string; expected: string }
+
+/** Alles Feste zu einem Text: Bucheintrag, Hauptzugfolge (UCI) und die eigenen Züge darin. */
+export interface MainEntry { opening: Opening | null; main: string[]; line: string[]; cards: LineCard[] }
+
+interface BookCache { byName: Map<string, Opening[]>; entries: Map<OpeningText, MainEntry> }
+const caches = new WeakMap<OpeningBook, BookCache>();
+
+function cacheOf(book: OpeningBook): BookCache {
+  let c = caches.get(book);
+  if (!c) {
+    c = { byName: new Map(), entries: new Map() };
+    for (const o of book.all) {
+      const same = c.byName.get(o.name);
+      if (same) same.push(o); else c.byName.set(o.name, [o]);
+    }
+    caches.set(book, c);
+  }
+  return c;
+}
+
+export const hasMainEntry = (book: OpeningBook, text: OpeningText): boolean => caches.get(book)?.entries.has(text) ?? false;
+
 /** Bucheintrag zu einem Text: genauer Name vor anderen Varianten, am weitesten entlang der Hauptzugfolge. */
-export function openingForText(book: OpeningBook, text: OpeningText): Opening | null {
-  const family = book.family(text.family);
-  const exact = family.filter((o) => o.name === text.family);
-  const pool = exact.length > 0 ? exact : family.filter((o) => textFor(o.name) === text);
-  const main = sanToUci(text.main);
+function findOpening(book: OpeningBook, text: OpeningText, main: string[]): Opening | null {
+  const pool = cacheOf(book).byName.get(text.family) ?? book.family(text.family).filter((o) => textFor(o.name) === text);
   const onMain = pool.filter((o) => startsWith(main, o.moves)).sort((a, b) => b.moves.length - a.moves.length);
   return onMain[0] ?? [...pool].sort((a, b) => a.moves.length - b.moves.length)[0] ?? null;
 }
 
-/** Zugfolge zum Durchgehen: beim Haupteintrag eines Textes dessen Hauptzugfolge, sonst die Züge der Variante. */
-export function baseLine(book: OpeningBook, o: Opening): string[] {
-  const text = textFor(o.name);
-  if (!text) return o.moves;
-  const main = sanToUci(text.main);
-  if (!startsWith(main, o.moves)) return o.moves;
-  return o.name === text.family || openingForText(book, text)?.id === o.id ? main : o.moves;
+/** Wird je Buch und Text nur einmal berechnet. */
+export function mainEntry(book: OpeningBook, text: OpeningText): MainEntry {
+  const { entries } = cacheOf(book);
+  let e = entries.get(text);
+  if (!e) {
+    const main = sanToUci(text.main);
+    const opening = findOpening(book, text, main);
+    const line = !opening || startsWith(main, opening.moves) ? main : opening.moves;
+    const turn = text.side === 'white' ? 'w' : 'b';
+    const cards = playLine(line).filter((p) => p.before.split(' ')[1] === turn)
+      .map((p) => ({ fen: p.before, expected: p.uci }));
+    e = { opening, main, line, cards };
+    entries.set(text, e);
+  }
+  return e;
 }
 
-/** Gelernter Anteil 0…1 der eigenen Züge auf der Hauptzugfolge. */
-export function lineShare(line: string[], side: Orientation): number {
-  const turn = side === 'white' ? 'w' : 'b';
-  const fens = playLine(line).map((p) => p.before).filter((f) => f.split(' ')[1] === turn);
-  return fens.length > 0 ? learnedShare(fens) : 0;
+/**
+ * Zugfolge, die „Lernen“ durchgeht (UCI ab Grundstellung): beim Haupteintrag eines Textes dessen
+ * Hauptzugfolge, sonst die Züge der Variante. Zwischengespeichert – das Ergebnis nicht verändern.
+ */
+export function baseLine(book: OpeningBook, opening: Opening): string[] {
+  const text = textFor(opening.name);
+  if (!text) return opening.moves;
+  const e = mainEntry(book, text);
+  const isMain = opening.name === text.family || e.opening?.id === opening.id;
+  return isMain && startsWith(e.main, opening.moves) ? e.main : opening.moves;
 }
 
 export function button(action: string, label: string, cls = 'btn', extra: Record<string, string> = {}): HTMLButtonElement {

@@ -13,8 +13,9 @@ import { buildPracticeTree, startRun, type PracticeResult, type PracticeRun } fr
 import { loadProgress, recordAnswer } from '../openings/progress';
 import type { Opening } from '../openings/types';
 import { loadSettings } from '../settings';
-import { h, topbar } from './dom';
+import { h } from './dom';
 import { createExplainPanel, type ExplainPanel } from './explainPanel';
+import { baseLine } from './openingsCommon';
 import './practice.css';
 import { createMoveExplainer, type MoveExplainer } from './practiceExplain';
 import { openPromotionDialog } from './promotionDialog';
@@ -50,13 +51,6 @@ function wrongText(move: string, e: Explanation | null): string {
   return `${move} ist hier nicht der Buchzug.`;
 }
 
-/** Nimmt den besseren Zug heraus: Den soll er beim nächsten Versuch selbst finden. */
-function withoutSolution(e: Explanation): Explanation {
-  if (!e.better) return e;
-  const short = e.short.replace(`Besser war ${e.better.display}.`, '').replace(/ {2,}/g, ' ').trim();
-  return { ...e, short: short || e.title, better: null };
-}
-
 export function openingPracticeScreen(
   go: Go,
   params: { id: string; side: 'white' | 'black' },
@@ -79,22 +73,25 @@ export function openingPracticeScreen(
   };
   const toList = () => btn('to-list', 'Zur Liste', () => go('openings'));
 
+  const topbar = (title: string): HTMLElement => h('header', { class: 'topbar' },
+    btn('to-list', '‹ Eröffnungen', () => go('openings'), 'back'), h('span', { class: 'topbar-title' }, title));
+
   function showProblem(root: HTMLElement, text: string): void {
-    root.replaceChildren(topbar(go, 'Eröffnung üben'),
+    root.replaceChildren(topbar('Eröffnung üben'),
       h('p', { class: 'intro', role: 'alert', 'data-testid': 'practice-problem' }, text),
       h('div', { class: 'practice-actions' }, toList()));
   }
 
   function build(root: HTMLElement, book: OpeningBook, opening: Opening): void {
     const settings = loadSettings();
-    const tree = buildPracticeTree(book, opening);
+    const tree = buildPracticeTree(book, opening, baseLine(book, opening));
     const status = h('div', { class: 'practice-status', role: 'status', 'data-testid': 'practice-status' });
     const name = h('div', { class: 'practice-name', 'data-testid': 'practice-name' });
     const holder = h('div', { class: 'board-holder' });
     const actions = h('div', { class: 'practice-actions' });
     const below = h('div', { class: 'practice-below' });
     const note = h('p', { class: 'explain-note', 'data-testid': 'practice-reply' });
-    root.replaceChildren(topbar(go, displayName(opening)), h('div', { class: 'practice-head' }, status, name),
+    root.replaceChildren(topbar(displayName(opening)), h('div', { class: 'practice-head' }, status, name),
       holder, actions, below);
 
     const b = createBoard(holder, {
@@ -145,8 +142,9 @@ export function openingPracticeScreen(
       clearTimeout(timer);
       timer = setTimeout(() => { if (!unmounted) fn(); }, REPLY_DELAY);
     };
-    function record(correct: boolean): void {
-      if (run.attempt(correct)) recordAnswer(run.fen, correct);
+    /** `uci`: abgefragter Zug, bei einer richtigen Antwort der gespielte. */
+    function record(uci: string, correct: boolean): void {
+      if (run.attempt(correct)) recordAnswer(run.fen, uci, correct);
     }
 
     function startNew(): void {
@@ -187,7 +185,7 @@ export function openingPracticeScreen(
     function showTip(): void {
       const uci = run.expected();
       if (!uci) return;
-      record(false); // mit Tipp zählt nicht als gewusst
+      record(uci, false); // mit Tipp zählt nicht als gewusst
       tips++;
       const { from, to } = squares(uci);
       const piece = new Chess(run.fen).get(from)!.type;
@@ -208,26 +206,31 @@ export function openingPracticeScreen(
       if (verdict === 'expected' || verdict === 'theory') { accept(uci, move, verdict === 'theory'); return; }
       clearExplanation();
       showPosition(fenAfter(run.fen, uci), uci);
-      const retry = btn('retry', 'Nochmal versuchen', () => {
-        back('Du bist dran. Welcher Zug gehört hierher?');
-      });
+      const expected = run.expected();
+      const retry = btn('retry', 'Nochmal versuchen', () => back('Du bist dran. Welcher Zug gehört hierher?'));
       if (verdict === 'other-line') {
-        const other = nameAt([...run.history, uci]);
-        const named = other && other !== nameAt(run.history); // sonst hat der Zug keinen eigenen Namen
-        status.textContent = `${move} ist auch Theorie${named ? ` (${other})` : ''}, aber nicht der Zug dieser Variante.`;
+        const reached = nameAt([...run.history, uci]);
+        const other = reached && reached !== nameAt(run.history) ? reached : ''; // sonst hat der Zug keinen eigenen Namen
+        status.textContent = `Hier ist ein anderer Zug gesucht. ${move} ist aber auch Theorie.`;
+        note.textContent = other;
         actions.replaceChildren(retry, btn('continue-theory', 'Damit weiterspielen', () => accept(uci, move, true, false)));
+        ex.explain(run.history, uci, { theory: other, hide: expected }, (u) => {
+          if (u.kind === 'message') { p.setMessage(u.text); return; }
+          p.setExplanation(move, u.explanation); // nennt den Namen selbst
+          note.textContent = '';
+        });
         return;
       }
-      record(false);
+      if (expected) record(expected, false);
       b.highlight(squares(uci).to, 'wrong');
       status.textContent = wrongText(move, null);
       actions.replaceChildren(retry, btn('show-move', 'Zug zeigen', showMove), whatIf([uci]));
       const fen = fenAfter(run.fen, uci);
-      ex.explain(run.history, uci, null, (u) => {
+      ex.explain(run.history, uci, { hide: expected }, (u) => {
         if (u.kind === 'message') { p.setMessage(u.text); return; }
         const e = u.explanation;
         status.textContent = wrongText(move, e);
-        p.setExplanation(move, withoutSolution(e));
+        p.setExplanation(move, e);
         note.textContent = u.reply ? `Stärkste Antwort von ${opponentName}: ${display(fen, u.reply)}.` : '';
         const arrow = e.threat ?? (u.reply ? squares(u.reply) : null);
         b.setArrows(arrow ? [{ from: arrow.from, to: arrow.to, kind: e.threat ? 'threat' : 'alt' }] : []);
@@ -235,7 +238,7 @@ export function openingPracticeScreen(
     }
 
     function accept(uci: string, move: string, theory: boolean, count = true): void {
-      if (count) record(true);
+      if (count) record(uci, true);
       clearExplanation();
       run.play(uci);
       showPosition(run.fen, uci);
@@ -257,7 +260,7 @@ export function openingPracticeScreen(
       back(`Gelernt wird ${move}. Spiel den Zug jetzt selbst.`);
       actions.replaceChildren(whatIf());
       b.setArrows([{ ...squares(uci), kind: 'best' }]);
-      ex.explain(run.history, uci, nameAt([...run.history, uci]) ?? displayName(opening), (u) => {
+      ex.explain(run.history, uci, { theory: nameAt([...run.history, uci]) ?? displayName(opening) }, (u) => {
         if (u.kind === 'message') p.setMessage(u.text);
         else p.setExplanation(move, u.explanation);
       });
@@ -279,7 +282,7 @@ export function openingPracticeScreen(
       const all = run.results;
       const missed = all.filter((r) => !r.correct);
       const right = all.length - missed.length;
-      status.textContent = 'Hier endet das Buch.';
+      status.textContent = 'Geschafft! Hier endet die Übung.';
       actions.replaceChildren(btn('again', 'Nochmal', startNew), toList());
       below.replaceChildren(h('div', { class: 'practice-result', 'data-testid': 'practice-result' },
         h('h2', {}, all.length === 0
@@ -295,7 +298,7 @@ export function openingPracticeScreen(
 
   return {
     mount(root) {
-      const screenEl = h('div', { class: 'screen practice' }, topbar(go, 'Eröffnung üben'),
+      const screenEl = h('div', { class: 'screen practice' }, topbar('Eröffnung üben'),
         h('p', { class: 'intro', role: 'status' }, 'Eröffnung wird geladen …'));
       el = screenEl;
       root.append(screenEl);

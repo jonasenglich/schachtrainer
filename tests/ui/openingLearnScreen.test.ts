@@ -17,7 +17,7 @@ const m = vi.hoisted(() => ({
 }));
 vi.mock('../../src/openings/book', () => ({ loadBook: m.loadBook, displayName: (o: Opening) => `DE ${o.name}` }));
 vi.mock('../../src/openings/texts/index', () => ({ OPENING_TEXTS: [], textFor: () => m.text }));
-vi.mock('../../src/openings/progress', () => ({ learnedShare: () => 0 }));
+vi.mock('../../src/openings/progress', () => ({ learnedShare: () => 0, loadProgress: () => ({}) }));
 vi.mock('../../src/explain/explain', () => ({ explainMove: m.explain, suggestMove: () => null }));
 vi.mock('../../src/engine/analyst', () => ({
   createAnalyst: () => ({

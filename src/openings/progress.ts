@@ -1,7 +1,7 @@
 import { Chess } from 'chess.js';
 import { loadJson, saveJson } from '../storage/store';
 
-/** Wiederholung nach Lernkurve je Stellung (Stellung → erwarteter Zug). */
+/** Wiederholung nach Lernkurve je Karte (Stellung → erwarteter Zug). */
 export interface CardState { box: number; due: number; seen: number; misses: number }
 
 const KEY = 'schach.openings.progress';
@@ -38,22 +38,28 @@ function enPassantPossible(fen: string): boolean {
 }
 
 /**
- * Schlüssel: FEN ohne Zugzähler. Das En-passant-Feld zählt nur, wenn dort geschlagen werden kann,
- * sonst bekäme dieselbe Stellung je nach Zugfolge zwei Karten.
+ * Stellung ohne Zugzähler. Das En-passant-Feld zählt nur, wenn dort geschlagen werden kann,
+ * sonst wäre dieselbe Stellung je nach Zugfolge verschieden.
  */
-export function cardKey(fen: string): string {
+export function positionKey(fen: string): string {
   const f = fen.trim().split(/\s+/).slice(0, 4);
   if (f.length === 4 && f[3] !== '-' && !enPassantPossible(`${f.join(' ')} 0 1`)) f[3] = '-';
   return f.join(' ');
 }
 
 /**
+ * Karte = Stellung → erwarteter Zug (UCI). Gemeinsame Zugfolgen zählen so nur einmal, aber verschiedene
+ * Eröffnungen aus derselben Stellung (1. E4 und 1. D4) kommen sich nicht in die Quere.
+ */
+export const cardKey = (fen: string, expected: string): string => `${positionKey(fen)} ${expected}`;
+
+/**
  * Trägt eine Antwort ein. Richtig: eine Box höher, aber nur wenn die Karte fällig war – sonst wäre eine
  * Stellung nach drei Durchgängen am Stück „gelernt“. Falsch: zurück auf höchstens Box 1, sofort fällig.
  */
-export function recordAnswer(fen: string, correct: boolean, now: number = Date.now()): void {
+export function recordAnswer(fen: string, expected: string, correct: boolean, now: number = Date.now()): void {
   const all = loadProgress();
-  const key = cardKey(fen);
+  const key = cardKey(fen, expected);
   const old = all[key] ?? { box: 0, due: 0, seen: 0, misses: 0 };
   const card: CardState = { ...old, seen: old.seen + 1 };
   if (!correct) {
@@ -68,12 +74,13 @@ export function recordAnswer(fen: string, correct: boolean, now: number = Date.n
   saveJson(KEY, all);
 }
 
-/** Anteil 0…1 der gelernten Stellungen (Box ≥ 3) unter den angegebenen. */
-export function learnedShare(fens: string[]): number {
-  const keys = new Set(fens.map(cardKey));
+/** Anteil 0…1 der gelernten Karten (Box ≥ 3) unter den angegebenen; doppelte zählen einmal. */
+export function learnedShare(
+  cards: { fen: string; expected: string }[], progress: Record<string, CardState> = loadProgress(),
+): number {
+  const keys = new Set(cards.map((c) => cardKey(c.fen, c.expected)));
   if (keys.size === 0) return 0;
-  const all = loadProgress();
   let learned = 0;
-  for (const k of keys) if ((all[k]?.box ?? 0) >= LEARNED_BOX) learned++;
+  for (const k of keys) if ((progress[k]?.box ?? 0) >= LEARNED_BOX) learned++;
   return learned / keys.size;
 }

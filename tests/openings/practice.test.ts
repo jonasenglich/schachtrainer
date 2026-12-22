@@ -1,8 +1,10 @@
 import { Chess } from 'chess.js';
-import type { OpeningBook } from '../../src/openings/book';
+import { loadBook, type OpeningBook } from '../../src/openings/book';
 import { buildPracticeTree, startRun, type PracticeRun } from '../../src/openings/practice';
-import { cardKey, type CardState } from '../../src/openings/progress';
+import { cardKey, learnedShare, recordAnswer, loadProgress, positionKey, type CardState } from '../../src/openings/progress';
+import { OPENING_TEXTS } from '../../src/openings/texts';
 import type { Opening } from '../../src/openings/types';
+import { baseLine, mainEntry } from '../../src/ui/openingsCommon';
 
 const uci = (...san: string[]) => {
   const c = new Chess();
@@ -23,6 +25,10 @@ const giuoco = opening('Test Game: Giuoco', 'e4', 'e5', 'Nf3', 'Nc6', 'Bc4', 'Bc
 const giuoco2 = opening('Test Game: Giuoco, d3', 'e4', 'e5', 'Nf3', 'Nc6', 'Bc4', 'Bc5', 'd3');
 const giuoco3 = opening('Test Game: Giuoco, O-O', 'e4', 'e5', 'Nf3', 'Nc6', 'Bc4', 'Bc5', 'O-O');
 const knights = opening('Test Game: Two Knights', 'e4', 'e5', 'Nf3', 'Nc6', 'Bc4', 'Nf6', 'd3');
+const giuoco4 = opening('Test Game: Giuoco, d4', 'e4', 'e5', 'Nf3', 'Nc6', 'Bc4', 'Bc5', 'c3', 'Nf6', 'd4');
+const knights2 = opening('Test Game: Two Knights, Be7', 'e4', 'e5', 'Nf3', 'Nc6', 'Bc4', 'Nf6', 'd3', 'Be7');
+/** Einzelgänger: nur eine Buchlinie, wird dem Schüler nicht als Zug abverlangt. */
+const rare = opening('Test Game: Rare', 'e4', 'e5', 'Nf3', 'Nc6', 'Bc4', 'Nd4', 'c3');
 const foreign = opening('Other Defense', 'e4', 'e5', 'Nf3', 'Nf6');
 
 function fakeBook(all: Opening[]): OpeningBook {
@@ -44,12 +50,14 @@ function fakeBook(all: Opening[]): OpeningBook {
     },
   };
 }
-const book = fakeBook([root, giuoco, giuoco2, giuoco3, knights, foreign]);
+const book = fakeBook([root, giuoco, giuoco2, giuoco3, giuoco4, knights, knights2, rare, foreign]);
 const NOW = 1_000_000;
 const known = (over: Partial<CardState> = {}): CardState => ({ box: 4, due: NOW + 1e9, seen: 5, misses: 0, ...over });
 
-const start = (o: Opening, side: 'white' | 'black', progress: Record<string, CardState> = {}, rng = () => 0, b = book) =>
-  startRun({ book: b, tree: buildPracticeTree(b, o), side, progress, rng, now: NOW });
+const start = (
+  o: Opening, side: 'white' | 'black', progress: Record<string, CardState> = {}, rng = () => 0, b = book, line = o.moves,
+) =>
+  startRun({ book: b, tree: buildPracticeTree(b, o, line), side, progress, rng, now: NOW });
 
 /** Spielt den Durchgang mit den gelernten Zügen zu Ende. */
 function finish(run: PracticeRun): string[] {
@@ -62,12 +70,12 @@ function finish(run: PracticeRun): string[] {
 /** Karten für alle weißen Stellungen auf der Zugfolge. */
 const cardsFor = (moves: string[], over: Partial<CardState> = {}) =>
   Object.fromEntries(moves.map((_, i) => i).filter((i) => i % 2 === 0)
-    .map((i) => [cardKey(fenOf(moves.slice(0, i))), known(over)]));
+    .map((i) => [cardKey(fenOf(moves.slice(0, i)), moves[i]), known(over)]));
 
 describe('startRun', () => {
   test('first run follows the selected variation to the end of the book', () => {
     for (const r of [0, 0.5, 0.999]) {
-      expect(finish(start(giuoco, 'white', {}, () => r))).toEqual(giuoco.moves);
+      expect(finish(start(giuoco4, 'white', {}, () => r))).toEqual(giuoco4.moves);
     }
   });
 
@@ -98,9 +106,7 @@ describe('startRun', () => {
     const run = start(root, 'white');
     for (const m of giuoco.moves.slice(0, 6)) run.play(m);
     expect(run.onLine()).toBe(false);
-    const verdicts = ['c2c3', 'd2d3', 'e1g1'].map((m) => run.judge(m));
-    expect(verdicts.filter((v) => v === 'expected')).toHaveLength(1);
-    expect(verdicts.filter((v) => v === 'theory')).toHaveLength(2);
+    expect(['c2c3', 'd2d3', 'e1g1'].map((m) => run.judge(m))).toEqual(['expected', 'theory', 'theory']);
     expect(run.judge('h2h4')).toBe('wrong');
   });
 
@@ -112,12 +118,12 @@ describe('startRun', () => {
       const r = run.reply()!;
       counts[r.uci] = (counts[r.uci] ?? 0) + 1;
     }
-    expect(counts).toEqual({ f8c5: 75, g8f6: 25 });
+    expect(counts).toEqual({ f8c5: 67, g8f6: 33 }); // der Einzelgänger Sd4 kommt nicht vor;
   });
 
   test('prefers branches with due or often missed positions', () => {
     const share = (card: CardState | null) => {
-      const progress = card ? { [cardKey(fenOf(knights.moves.slice(0, 6)))]: card } : {};
+      const progress = card ? { [cardKey(fenOf(knights.moves.slice(0, 6)), 'd2d3')]: card } : {};
       let n = 0;
       for (let i = 0; i < 100; i++) {
         const run = start(root, 'white', progress, () => i / 100);
@@ -148,9 +154,9 @@ describe('startRun', () => {
   });
 
   test('no deviation while the line still has a missed position', () => {
-    const progress = cardsFor(giuoco.moves);
-    progress[cardKey(fenOf(giuoco.moves.slice(0, 4)))] = known({ box: 0, due: 0, misses: 3 });
-    expect(finish(start(giuoco, 'white', progress))).toEqual(giuoco.moves);
+    const progress = cardsFor(giuoco4.moves);
+    progress[cardKey(fenOf(giuoco4.moves.slice(0, 4)), giuoco4.moves[4])] = known({ box: 0, due: 0, misses: 3 });
+    expect(finish(start(giuoco4, 'white', progress))).toEqual(giuoco4.moves);
   });
 
   test('only the first attempt per position counts', () => {
@@ -171,8 +177,7 @@ describe('startRun', () => {
   });
 
   test('outside the family the rest of the book answers, then it ends', () => {
-    const more = opening('Third Game', 'd4', 'd5', 'c4');
-    const b = fakeBook([root, more]);
+    const b = fakeBook([root, opening('Third Game', 'd4', 'd5', 'c4'), opening('Fourth Game', 'd4', 'd5', 'c4', 'e6')]);
     const run = start(root, 'white', {}, () => 0, b);
     expect(run.judge('d2d4')).toBe('other-line');
     run.play('d2d4');
@@ -184,10 +189,77 @@ describe('startRun', () => {
     expect(run.attempt(true)).toBe(false);
   });
 
+  test('a taught line may leave the book; replies and answers follow it', () => {
+    const line = [...root.moves, ...['g8h6', 'd2d4', 'f7f6']];
+    const run = start(root, 'white', {}, () => 0.5, book, line);
+    expect(finish(run)).toEqual(line);
+    expect(run.results.map((r) => r.expected)).toEqual(line.filter((_, i) => i % 2 === 0));
+  });
+
+  test('a move on the main line of any text is never wrong', () => {
+    const scandi = opening('Test Scandinavian', 'e4', 'd5');
+    const text = OPENING_TEXTS.find((t) => t.family === 'Scandinavian Defense')!;
+    const moves = uci(...text.main);
+    const run = start(scandi, 'black', {}, () => 0, fakeBook([scandi]), moves.slice(0, 9).concat('a7a6'));
+    for (const m of moves.slice(0, 9)) run.play(m);
+    expect(run.judge(moves[9])).toBe('other-line');
+  });
+
+  test('a single obscure line is not demanded: the run ends instead', () => {
+    const run = start(root, 'white');
+    for (const m of rare.moves.slice(0, 6)) run.play(m);
+    expect(run.turn()).toBe('end');
+  });
+
+  test('the family tree is built only once per book', () => {
+    const b = fakeBook([root, giuoco, knights]);
+    const family = vi.spyOn(b, 'family');
+    const first = buildPracticeTree(b, giuoco);
+    expect(buildPracticeTree(b, knights).positions).toBe(first.positions);
+    expect(family).toHaveBeenCalledTimes(1);
+  });
+
   test('illegal moves in the data do not crash', () => {
     const bad: Opening = { id: 'x', eco: 'A00', name: 'Bad', moves: ['e2e4', 'e2e4'] };
     const run = start(bad, 'white', {}, () => 0, fakeBook([bad]));
     expect(run.play('e2e4')).toBe(true);
     expect(run.reply()).toBeNull();
+  });
+});
+
+describe('with the real book', () => {
+  test.each(OPENING_TEXTS.map((t) => [t.family, t] as const))('%s: practising is the same as learning', async (_name, text) => {
+    const real = await loadBook();
+    const { opening: o, cards } = mainEntry(real, text);
+    const line = baseLine(real, o!);
+    expect(line).toEqual(uci(...text.main));
+    localStorage.clear();
+    const run = startRun({ book: real, tree: buildPracticeTree(real, o!, line), side: text.side, progress: {}, rng: () => 0.7, now: NOW });
+    const turn = text.side === 'white' ? 0 : 1;
+    line.forEach((move, i) => {
+      if (i % 2 !== turn) { expect(run.reply()).toEqual({ uci: move, deviation: false }); return; }
+      expect(run.turn()).toBe('user');
+      expect(run.expected()).toBe(move);
+      expect(run.judge(move)).toBe('expected');
+      expect(run.attempt(true)).toBe(true);
+      let now = NOW;
+      for (let k = 0; k < 3; k++) { recordAnswer(run.fen, move, true, now); now = loadProgress()[cardKey(run.fen, move)].due; }
+      run.play(move);
+    });
+    expect(run.results.map((r) => ({ fen: r.fen, expected: r.expected }))).toEqual(cards);
+    expect(learnedShare(cards)).toBe(1);
+  });
+
+  test('tree keys equal the keys of chess.js positions, quickly enough', async () => {
+    const real = await loadBook();
+    const o = real.all.find((x) => x.name === 'Sicilian Defense')!;
+    const tree = buildPracticeTree(real, o);
+    for (const { moves } of real.family(o.name)) {
+      const c = new Chess();
+      for (const m of moves) {
+        expect(tree.positions.get(positionKey(c.fen()))?.moves.has(m)).toBe(true);
+        c.move({ from: m.slice(0, 2), to: m.slice(2, 4), promotion: m[4] });
+      }
+    }
   });
 });

@@ -4,20 +4,26 @@ import { exchangeGain, withTurn } from '../../position';
 import type { Side } from '../../types';
 import { kingSquare } from './line';
 
-/** Matt auf der Grundreihe: Turm oder Dame gibt entlang der Reihe matt, eigene Figuren verstellen die Flucht. */
-export function isBackRankMate(fenMate: string): boolean {
+export interface BackRank { king: Square; blocked: Square[]; covered: Square[] }
+
+/**
+ * Matt auf der Grundreihe: Turm oder Dame gibt entlang der Reihe matt, mindestens zwei eigene Figuren verstellen die
+ * Flucht nach vorn (`blocked`), die übrigen Felder davor sind angegriffen (`covered`). Sonst null.
+ */
+export function backRank(fenMate: string): BackRank | null {
   const c = new Chess(fenMate);
-  if (!c.isCheckmate()) return false;
+  if (!c.isCheckmate()) return null;
   const loser = c.turn();
   const king = kingSquare(c, loser);
   const home = loser === 'w' ? '1' : '8';
-  if (king[1] !== home) return false;
+  if (king[1] !== home) return null;
   const checkers = c.attackers(king as CSquare, loser === 'w' ? 'b' : 'w');
-  if (checkers.length !== 1 || checkers[0][1] !== home || !['r', 'q'].includes(c.get(checkers[0])!.type)) return false;
-  const front = loser === 'w' ? 1 : 6;
-  const blocked = [-1, 0, 1].map((d) => fileIndex(king) + d).filter((f) => f >= 0 && f < 8)
-    .filter((f) => c.get(squareAt(f, front) as CSquare)?.color === loser);
-  return blocked.length >= 2;
+  if (checkers.length !== 1 || checkers[0][1] !== home || !['r', 'q'].includes(c.get(checkers[0])!.type)) return null;
+  const front = [-1, 0, 1].map((d) => fileIndex(king) + d).filter((f) => f >= 0 && f < 8)
+    .map((f) => squareAt(f, loser === 'w' ? 1 : 6));
+  const own = (s: Square): boolean => c.get(s as CSquare)?.color === loser;
+  const blocked = front.filter(own);
+  return blocked.length >= 2 ? { king, blocked, covered: front.filter((s) => !own(s)) } : null;
 }
 
 /** Matt in einem Zug für die Seite am Zug. */

@@ -3,12 +3,12 @@ import type { Score } from '../../src/engine/uci';
 import { explainMove, suggestMove, type ExplainInput } from '../../src/explain/explain';
 import { narrateLine } from '../../src/explain/narrate';
 import { play } from '../../src/explain/position';
-import { materialReasons } from '../../src/explain/rules/material';
+import { fallbackReason, materialReasons, missedReason } from '../../src/explain/rules/material';
 import { openingReasons } from '../../src/explain/rules/opening';
 import { tacticReasons } from '../../src/explain/rules/tactics';
 import type { MoveContext, PositionAnalysis, Reason } from '../../src/explain/types';
 
-vi.mock('../../src/explain/rules/material', () => ({ materialReasons: vi.fn() }));
+vi.mock('../../src/explain/rules/material', () => ({ materialReasons: vi.fn(), missedReason: vi.fn(), fallbackReason: vi.fn() }));
 vi.mock('../../src/explain/rules/tactics', () => ({ tacticReasons: vi.fn() }));
 vi.mock('../../src/explain/rules/opening', () => ({ openingReasons: vi.fn() }));
 vi.mock('../../src/explain/rules/positional', () => ({ positionalReasons: vi.fn(() => []) }));
@@ -52,13 +52,14 @@ function rules(map: Record<string, Reason[]>, rule = materialReasons): void {
   vi.mocked(rule).mockImplementation((ctx: MoveContext) => map[ctx.uci] ?? []);
 }
 
-const DEV = reason('develops', 'good', 35, 'Der Springer kommt ins Spiel.', { squares: ['f3'], term: 'entwicklung' });
+const DEV = reason('develops', 'good', 35, 'Der Springer kommt ins Spiel: Das ist Entwicklung.', { squares: ['f3'], term: 'entwicklung' });
 const CENTER = reason('center', 'good', 40, 'Der Bauer besetzt das Zentrum.', { squares: ['e4'], term: 'zentrum' });
 const WEAK = reason('king-weak', 'bad', 60, 'Der König wird geschwächt.', { squares: ['e1'] });
-const HANG = reason('hangs-piece', 'bad', 85, 'Der Bauer auf G4 geht verloren.', { squares: ['g4'], term: 'ungedeckt' });
+const HANG = reason('hangs-piece', 'bad', 85, 'Der Bauer auf G4 ist ungedeckt und geht verloren.', { squares: ['g4'], term: 'ungedeckt' });
 
 beforeEach(() => {
   for (const rule of [materialReasons, tacticReasons, openingReasons]) vi.mocked(rule).mockReset().mockReturnValue([]);
+  for (const rule of [missedReason, fallbackReason]) vi.mocked(rule).mockReset().mockReturnValue(null);
   vi.mocked(narrateLine).mockReset().mockReturnValue([]);
 });
 
@@ -79,12 +80,105 @@ describe('gute Züge', () => {
     expect(at('fortgeschritten').glossary).toEqual([]);
     expect(at('stark').why.slice(0, 2)).toEqual(['Tief.', CENTER.text]);
   });
-  test('Nachteil: für Einsteiger weg, sonst als Preis', () => {
+  test('Nachteil des KI-Zugs: für Einsteiger weg, sonst als Preis', () => {
     rules({ e2e4: [CENTER, WEAK] });
     const at = (level: ExplainInput['level']) => explain(START, 'e2e4', [[cp(30), 'e2e4']], [cp(-30), 'e7e5'], { level });
     expect(at('einsteiger').why.join()).not.toContain(WEAK.text);
-    expect(at('fortgeschritten').why).toEqual([CENTER.text, `Das hat aber seinen Preis. ${WEAK.text} Etwas Besseres sieht die KI hier aber nicht.`]);
+    expect(at('fortgeschritten').why).toEqual([CENTER.text, `Einen Nachteil gibt es: ${WEAK.text} Etwas Besseres sieht die KI hier aber nicht.`]);
     expect(at('fortgeschritten').short).toBe(CENTER.text);
+  });
+  test('großer Nachteil eines Zugs, den die KI nicht wählt: auch für Einsteiger', () => {
+    const TRADE = reason('bad-trade', 'bad', 85, 'Weiß gibt den Turm für einen Bauern.');
+    rules({ d2d4: [CENTER, TRADE] });
+    const say = (loss: number) => explain(START, 'd2d4', [[cp(30), 'e2e4']], [cp(loss - 30), 'd7d5']).why.at(-1);
+    expect(say(30)).toBe(`Einen Nachteil gibt es: ${TRADE.text} Laut KI kostet der Zug trotzdem kaum etwas.`);
+    // Gleich gut, aber nicht der Zug der KI: nicht behaupten, es gebe nichts Besseres.
+    expect(say(0)).not.toContain('Etwas Besseres sieht die KI hier aber nicht');
+  });
+  describe('nichts spricht für den Zug: Der Nachteil steht vorn, auch im kurzen Text', () => {
+    const EARLY = reason('queen-early', 'bad', 42, 'Die Dame kommt früh heraus. Meist entwickelt man zuerst Springer und Läufer.');
+    const at = (uci: string, loss: number, more: Partial<ExplainInput> = {}) =>
+      explain(START, uci, [[cp(30), 'e2e4']], [cp(loss - 30), 'e7e5'], more);
+    test.each(['einsteiger', 'fortgeschritten', 'stark'] as const)('%s', (level) => {
+      rules({ d2d4: [EARLY], e2e4: [EARLY] });
+      const say = `${EARLY.text} Laut KI kostet der Zug trotzdem kaum etwas.`;
+      const e = at('d2d4', 30, { level });
+      expect(e.why[0]).toBe(say);
+      expect(e.why[1]).toContain('Die KI bewertet die Stellung danach');
+      expect(e.short.startsWith(say)).toBe(true);
+      expect(e.why.join()).not.toContain('Einen Nachteil gibt es');
+      // Der beste Zug der KI widerlegt den kleinen Grundsatz (5…A6 im Najdorf): nichts vorhalten.
+      expect(at('e2e4', 0, { level }).why.join()).not.toContain(EARLY.text);
+      rules({ e2e4: [WEAK] });
+      expect(at('e2e4', 0, { level }).why[0]).toBe(`${WEAK.text} Etwas Besseres sieht die KI hier aber nicht.`);
+    });
+    test('Theorie, die der KI nicht gefällt', () => {
+      rules({ d2d4: [EARLY] });
+      const e = at('d2d4', 90, { theory: 'Testzug', hideBetter: true });
+      expect(e.why.slice(0, 2)).toEqual(['Das ist Eröffnungstheorie: Testzug.', EARLY.text]);
+      expect(e.short).toBe(`Das ist Eröffnungstheorie: Testzug. ${EARLY.text} Die KI zieht hier einen anderen Zug vor.`);
+    });
+    test('ein Angriff als Vorzug: beides steht im kurzen Text', () => {
+      rules({ d2d4: [EARLY] });
+      vi.mocked(fallbackReason).mockReturnValue(reason('attacks-piece', 'good', 33, 'Die Dame greift E5 an.'));
+      const e = at('d2d4', 90, { theory: 'Testzug', hideBetter: true });
+      expect(e.why.slice(1, 3)).toEqual(['Die Dame greift E5 an.', `Einen Nachteil gibt es: ${EARLY.text}`]);
+      expect(e.short).toContain('Die Dame greift E5 an. Einen Nachteil gibt es: Die Dame kommt früh heraus.');
+    });
+  });
+  test('guter Zug oder Theorie: keine Warnung vor einer hängenden Figur (Damengambit)', () => {
+    for (const kind of ['hangs-piece', 'ignores-hanging', 'removes-defender', 'stays-hanging']) {
+      rules({ e2e4: [CENTER, { ...HANG, kind }], d2d4: [{ ...HANG, kind }] });
+      const good = explain(START, 'e2e4', [[cp(30), 'e2e4']], [cp(-30), 'e7e5'], { level: 'stark' });
+      expect(good.why.join()).not.toContain(HANG.text);
+      const theory = explain(START, 'd2d4', [[cp(30), 'e2e4']], [cp(60), 'e7e5'], { level: 'stark', theory: 'Gambit' });
+      expect(theory.why.join()).not.toContain(HANG.text);
+    }
+  });
+  test('die Materialregeln bekommen die Bewertung aus Sicht des Ziehenden', () => {
+    explain(START, 'g2g4', [[cp(30), 'e2e4 e7e5']], [cp(250), 'd7d5']);
+    const calls = vi.mocked(materialReasons).mock.calls;
+    expect(calls.find(([c]) => c.uci === 'g2g4')![1]).toEqual(cp(-250));
+    expect(calls.find(([c]) => c.uci === 'e2e4')![1]).toEqual(cp(30));
+    expect(vi.mocked(missedReason).mock.calls[0][2]).toEqual(cp(30));
+  });
+  test('bloßer Angriff entfällt, wenn ein anderer Grund ihn schon nennt', () => {
+    const fork = reason('fork', 'good', 76, 'Das ist eine Gabel: Der Springer greift gleichzeitig den Turm auf A1 und den Turm auf E1 an.');
+    rules({ e2e4: [fork, reason('net-material', 'good', 66, 'Der Springer greift den Turm auf A1 an.')] });
+    expect(explain(START, 'e2e4', [[cp(30), 'e2e4']], [cp(-30), 'e7e5']).why).toEqual([fork.text]);
+  });
+  test('ein Gewinn, der schon vorher drohte, steht hinter dem eigenen Grund', () => {
+    const KEEPS = reason('keeps-winning', 'good', 60, 'Weiß gewinnt laut KI den Turm auf A8.');
+    const why = () => explain(START, 'e2e4', [[cp(30), 'e2e4']], [cp(-30), 'e7e5']).why;
+    rules({ e2e4: [KEEPS, reason('small', 'good', 24, 'Eigener Grund.'), reason('x', 'good', 20, 'Kleinkram.')] });
+    expect(why()).toEqual(['Eigener Grund.', KEEPS.text]);
+    rules({ e2e4: [KEEPS] });
+    expect(why()).toEqual([KEEPS.text]);
+    vi.mocked(fallbackReason).mockReturnValue(reason('supports-piece', 'good', 33, 'Der Turm deckt E4.'));
+    expect(why()).toEqual(['Der Turm deckt E4.', KEEPS.text]);
+  });
+  test('Glossar: nur Begriffe, die im Text vorkommen', () => {
+    rules({ e2e4: [reason('x', 'good', 50, 'Der Bauer rückt vor.', { term: 'zentrum' })] });
+    expect(explain(START, 'e2e4', [[cp(30), 'e2e4']], [cp(-30), 'e7e5']).glossary).toEqual([]);
+  });
+  test.each([
+    ['Das ist ein Doppelangriff.', ['gabel']], ['Das ist eine Gabel.', ['gabel']],
+    ['Der Turm kommt auf die offene E-Linie.', ['offene-linie']],
+    // „Offene Linie: kein Bauer“ würde dem Satz widersprechen.
+    ['Der Turm kommt auf die halboffene E-Linie.', []],
+    ['Weiß darf nicht mehr rochieren.', ['rochade']],
+    ['Der Bauer steht im Zentrum und ist isoliert.', ['zentrum', 'isolani']],
+  ])('Glossar zu: %s', (text, terms) => {
+    rules({ e2e4: [reason('x', 'good', 50, text)] });
+    expect(explain(START, 'e2e4', [[cp(30), 'e2e4']], [cp(-30), 'e7e5']).glossary.map((g) => g.term)).toEqual(terms);
+  });
+  test('dieselbe Deckung aus zwei Regeln steht nur einmal da', () => {
+    const fen = fenAfter(fenAfter(START, 'e2e4'), 'e7e5');
+    const both = 'Der Springer kommt ins Spiel und deckt den Bauern auf E5.';
+    rules({ b8c6: [reason('defends-piece', 'good', 35, 'Der Springer deckt jetzt den Bauern auf E5, der vorher in Gefahr war.', { squares: ['e5'] })] });
+    rules({ b8c6: [reason('develops', 'good', 30, both, { squares: ['c6'] })] }, openingReasons);
+    const c = fenAfter(fen, 'g1f3');
+    expect(explain(c, 'b8c6', [[cp(-30), 'b8c6']], [cp(30), 'f1b5']).why).toEqual([both]);
   });
   test('Rückfall ohne Gründe', () => {
     const e = explain(START, 'e2e4', [[cp(30), 'e2e4']], [cp(-30), 'e7e5 g1f3']);
@@ -120,18 +214,22 @@ describe('schlechte Züge', () => {
   const bad = (more: Partial<ExplainInput> = {}) =>
     explain(START, 'g2g4', [[cp(30), 'e2e4 e7e5']], [cp(250), 'd7d5 h2h3'], more);
 
+  test('Patzer: kein „Immerhin“ und keine kleinen Grundsätze neben dem echten Grund', () => {
+    rules({ g2g4: [CENTER, HANG, reason('edge-pawn', 'bad', 34, 'Der Randbauer hilft nicht.')] });
+    expect(bad().why).toEqual([HANG.text]);
+  });
   test('schlechte Gründe führen, Gutes nur untergeordnet', () => {
     rules({ g2g4: [CENTER, HANG], e2e4: [DEV] });
     vi.mocked(narrateLine).mockReturnValue(['Schwarz spielt D5.']);
-    const e = bad();
+    const e = explain(START, 'g2g4', [[cp(30), 'e2e4 e7e5']], [cp(90), 'd7d5 h2h3']);
     expect(e).toMatchObject({
-      title: 'Patzer', refutation: ['Schwarz spielt D5.'], threat: { from: 'd7', to: 'd5' }, squares: ['g4'],
+      title: 'Fehler', refutation: ['Schwarz spielt D5.'], threat: { from: 'd7', to: 'd5' }, squares: ['g4'],
       better: { uci: 'e2e4', display: 'E4', why: [DEV.text] },
     });
     expect(e.why).toEqual([HANG.text, `Immerhin: ${CENTER.text} Das wiegt den Nachteil aber nicht auf.`]);
     expect(e.short).toBe(`${HANG.text} Besser war E4.`);
     expect(e.glossary.map((g) => g.term)).toEqual(['ungedeckt', 'zentrum', 'entwicklung']);
-    expect(narrateLine).toHaveBeenCalledWith(fenAfter(START, 'g2g4'), ['d7d5', 'h2h3'], 4);
+    expect(narrateLine).toHaveBeenCalledWith(fenAfter(START, 'g2g4'), ['d7d5', 'h2h3'], 4, expect.objectContaining({ fen: START, uci: 'g2g4', prev: null }));
   });
   test('Rückfall: nüchtern, Variante als Widerlegung, ehrliche Begründung für den besseren Zug', () => {
     const e = bad();
@@ -143,7 +241,11 @@ describe('schlechte Züge', () => {
   });
   test('ein leichter Grund erklärt keinen Patzer allein', () => {
     rules({ g2g4: [reason('doubled', 'bad', 15, 'Das schwächt die Bauern.')] });
-    const e = bad();
+    // 25 Punkte Verlust: Der kleine Grundsatz wäre nur Ablenkung.
+    expect(bad().why.join()).not.toContain('Das schwächt die Bauern.');
+    expect(bad().squares).toEqual([]);
+    const e = explain(START, 'g2g4', [[cp(30), 'e2e4']], [cp(150), 'd7d5 h2h3']);
+    expect(e.title).toBe('Patzer');
     expect(e.why[0]).toContain('Gewinnchance');
     expect(e.why[2]).toBe('Dazu kommt: Das schwächt die Bauern.');
   });
@@ -156,6 +258,40 @@ describe('schlechte Züge', () => {
     const ctx = vi.mocked(materialReasons).mock.calls.map(([c]) => c);
     expect(ctx.find((c) => c.uci === 'e2e4')!.pv).toEqual(['e7e5']);
     expect(ctx.find((c) => c.uci === 'g2g4')!.pv).toEqual(['d7d5', 'h2h3']);
+  });
+  test('verpasster Gewinn: nur bei schlechten Zügen', () => {
+    const MISSED = reason('missed-capture', 'bad', 84, 'Weiß konnte mit dem Turm den Springer auf D5 gewinnen.');
+    vi.mocked(missedReason).mockReturnValue(MISSED);
+    expect(bad().short).toBe(`${MISSED.text} Besser war E4.`);
+    const fine = explain(START, 'd2d4', [[cp(30), 'e2e4']], [cp(-20), 'd7d5'], { level: 'stark' });
+    expect(fine.why.join()).not.toContain(MISSED.text);
+  });
+  test('hideBetter: der bessere Zug wird nirgends genannt', () => {
+    rules({ g2g4: [HANG], e2e4: [CENTER] });
+    vi.mocked(missedReason).mockReturnValue(reason('missed-capture', 'bad', 84, 'Weiß konnte E4 spielen.'));
+    const e = bad({ hideBetter: true });
+    expect(e).toMatchObject({ title: 'Patzer', better: null, short: HANG.text, why: [HANG.text] });
+    const t = bad({ hideBetter: true, theory: 'Grob-Angriff' });
+    expect(t.short).toContain('Die KI zieht hier einen anderen Zug vor.');
+    for (const x of [e, t]) expect(JSON.stringify(x)).not.toMatch(/E4|e2e4|Besser war/);
+  });
+  test('short: höchstens 200 Zeichen, das Wichtigste und der bessere Zug bleiben', () => {
+    const first = 'Auf G4 ist der Bauer nicht sicher: Er ist ungedeckt, und Schwarz kann ihn mit dem Läufer schlagen.';
+    const long = `${first} ${'Danach fällt auch noch der Rest der weißen Stellung auseinander. '.repeat(3).trim()}`;
+    rules({ g2g4: [reason('hangs-piece', 'bad', 85, long), reason('x', 'bad', 70, `Zweitens. ${'Und noch viel mehr Text dazu. '.repeat(4).trim()}`)] });
+    const e = bad();
+    expect(e.short).toBe(`${first} Zweitens. Besser war E4.`);
+    expect(e.short.length).toBeLessThanOrEqual(200);
+    expect(e.why[0]).toBe(long);
+  });
+  test.each(['', ', den gespielten Zug mitgerechnet,'])('Widerlegung endet nicht mit einem Plus für den, der gepatzt hat%s', (more) => {
+    rules({ g2g4: [HANG] });
+    vi.mocked(narrateLine).mockReturnValue(['Schwarz spielt D5.', `Am Ende dieser Folge${more} hat Weiß einen Bauern gewonnen.`]);
+    expect(bad().refutation).toEqual(['Schwarz spielt D5.', 'Die KI bewertet die Stellung danach mit −2,5: Schwarz steht deutlich besser.']);
+  });
+  test('ein Bauer allein erklärt keinen riesigen Verlust', () => {
+    rules({ g2g4: [reason('hangs-piece', 'bad', 60, 'Ein Bauer geht verloren.')] });
+    expect(explain(START, 'g2g4', [[cp(30), 'e2e4']], [cp(600), 'd7d5']).why[0]).toContain('Gewinnchance');
   });
   test('leere Variante: weder Widerlegung noch Pfeil', () => {
     expect(explain(START, 'g2g4', [[cp(30), 'e2e4']], [cp(250), '']))
@@ -181,6 +317,14 @@ describe('Matt und Remis', () => {
     expect(run().short).toBe('Schwarz kann jetzt sofort mattsetzen. Besser war E4.');
     rules({ g2g4: [reason('mate', 'bad', 100, 'Schwarz setzt mit DH4 matt.')] });
     expect(run().why).toEqual(['Schwarz setzt mit DH4 matt.']);
+    // Wer matt gesetzt wird, dem hilft kein anderer Grund und kein „Immerhin“.
+    rules({ g2g4: [reason('mate', 'bad', 100, 'Schwarz setzt mit DH4 matt.'), HANG, CENTER] });
+    expect(run().why).toEqual(['Schwarz setzt mit DH4 matt.']);
+  });
+  test('hoffnungslose Stellung: ein gleich schlechter Zug heißt nicht „Bester Zug“', () => {
+    const at = (uci: string) => explain(START, uci, [[cp(-1500), 'e2e4']], [cp(1500), 'e7e5']).title;
+    expect(at('d2d4')).toBe('Schon verloren');
+    expect(at('e2e4')).toBe('Bester Zug');
   });
   test('schon verloren: kein Lob', () => {
     const e = explain(FOOL, 'g2g4', [[mate(-5), 'e2e4']], [mate(1), 'd8h4'], { level: 'fortgeschritten' });
@@ -188,7 +332,7 @@ describe('Matt und Remis', () => {
     expect(e.short).toContain('Weiß war schon vorher nicht mehr zu retten');
     rules({ g2g4: [reason('mate', 'bad', 100, 'Schwarz setzt mit DH4 matt.')] });
     const f = explain(FOOL, 'g2g4', [[cp(-2000), 'e2e4']], [mate(1), 'd8h4'], { level: 'fortgeschritten' });
-    expect(f.why.join(' ')).not.toMatch(/für gut|seinen Preis/);
+    expect(f.why.join(' ')).not.toMatch(/für gut|Nachteil/);
   });
   test('langsameres Matt', () => {
     const e = explain(SCHOLAR, 'h5e5', [[mate(1), 'h5f7']], [mate(-4), 'c6e5']);
@@ -211,11 +355,11 @@ describe('Matt und Remis', () => {
 
 describe('Theorie', () => {
   test('wird nie Fehler genannt, sagt aber die Vorliebe der KI', () => {
-    rules({ g2g4: [CENTER, HANG] });
+    rules({ g2g4: [CENTER, WEAK] });
     const e = explain(START, 'g2g4', [[cp(30), 'e2e4']], [cp(250), 'd7d5'], { theory: 'Grob-Angriff' });
     expect(e).toMatchObject({ title: 'Theoriezug', refutation: null, threat: null, verdict: { category: 'good', special: null } });
     expect(e.why[0]).toBe('Das ist Eröffnungstheorie: Grob-Angriff.');
-    expect(e.why).toContain(`Das hat aber seinen Preis. ${HANG.text}`);
+    expect(e.why).toContain(`Einen Nachteil gibt es: ${WEAK.text}`);
     expect(e.short).toContain('Der Zug ist aber riskant: Die KI zieht hier E4 vor.');
     expect(e.short).toContain(CENTER.text);
     expect(JSON.stringify(e)).not.toMatch(/Patzer|Fehler|Ungenau/);

@@ -1,6 +1,6 @@
 import { Chess } from 'chess.js';
 import { buildContext, exchangeGain } from '../../src/explain/position';
-import { materialReasons, realGain } from '../../src/explain/rules/material';
+import { fallbackReason, materialReasons, missedReason, realGain } from '../../src/explain/rules/material';
 import type { MoveContext, Reason } from '../../src/explain/types';
 
 const START = new Chess().fen();
@@ -16,6 +16,21 @@ function reasons(fen: string, before: string, move: string, pv = ''): Reason[] {
   const [first, ...rest] = [move, ...pv.split(' ').filter(Boolean)].map((s) => { const m = c.move(s); return m.from + m.to + (m.promotion ?? ''); });
   return materialReasons(buildContext(from, first, rest, prev)!);
 }
+/** Verpasstes: gespielter und bester Zug, jeweils mit Hauptvariante (SAN). */
+function missed(fen: string, before: string, played: string, best: string): Reason | null {
+  const c = new Chess(fen);
+  let prev: MoveContext['prev'] = null;
+  for (const s of before.split(' ').filter(Boolean)) {
+    const m = c.move(s);
+    prev = { uci: m.from + m.to, captured: m.captured ?? null };
+  }
+  const [p, b] = [played, best].map((line) => {
+    const d = new Chess(c.fen());
+    const [uci, ...pv] = line.split(' ').map((s) => { const m = d.move(s); return m.from + m.to + (m.promotion ?? ''); });
+    return buildContext(c.fen(), uci, pv, prev)!;
+  });
+  return missedReason(p, b);
+}
 const kinds = (rs: Reason[]): string[] => rs.map((r) => r.kind);
 const text = (rs: Reason[], kind: string): string | undefined => rs.find((r) => r.kind === kind)?.text;
 
@@ -26,7 +41,7 @@ test('Läufer auf F4 übersehen, mit und ohne Hauptvariante', () => {
   expect(rs[0].weight).toBeGreaterThanOrEqual(80);
   expect(rs[1]).toMatchObject({
     kind: 'net-material', polarity: 'bad',
-    text: 'Am Ende dieser Folge hat Weiß einen Läufer verloren und dafür nur einen Bauern bekommen.',
+    text: 'Nach der erwarteten Zugfolge hat Weiß einen Läufer verloren und dafür nur einen Bauern bekommen.',
   });
   expect(reasons(START, 'd4 d5 Nc3 Qd6', 'Bf4')[0].text).toBe(say);
 });
@@ -35,7 +50,7 @@ test('Damiano: Zurückschlagen, aber drei Bauern für den Springer', () => {
   const rs = reasons(START, 'e4 e5 Nf3 f6 Nxe5', 'fxe5', 'Qh5+ Ke7 Qxe5+ Kf7 Bc4+ d5 Bxd5+ Kg6');
   expect(text(rs, 'recapture')).toBe('Schwarz schlägt zurück und holt sich den Springer auf E5.');
   expect(rs.find((r) => r.kind === 'net-material')).toMatchObject({
-    polarity: 'bad', text: 'Mit dem Zug davor zusammengerechnet hat Schwarz drei Bauern gegen einen Springer getauscht.',
+    polarity: 'bad', text: 'Nach der erwarteten Zugfolge, den Zug davor mitgerechnet, hat Schwarz drei Bauern gegen einen Springer getauscht.',
   });
 });
 
@@ -156,4 +171,164 @@ test('illegale Hauptvariante stört nicht, Gewichte bleiben unter Matt', () => {
   const rs = materialReasons(ctx);
   expect(rs[0].kind).toBe('wins-material');
   for (const r of rs) expect(r.weight).toBeLessThanOrEqual(95);
+});
+
+describe('verpasster Gewinn', () => {
+  const W = '4k3/7p/8/3n4/8/8/P7/3RK3 w - - 0 1';
+  test('Schlagen, für beide Seiten', () => {
+    expect(missed(W, '', 'a3 Nf6', 'Rxd5 Ke7')).toMatchObject({
+      kind: 'missed-capture', polarity: 'bad', squares: ['d5'], text: 'Weiß konnte mit dem Turm den Springer auf D5 gewinnen.',
+    });
+    expect(missed('3rk3/p7/8/8/3N4/8/7P/4K3 b - - 0 1', '', 'a6 Nf3', 'Rxd4 Ke2')!.text)
+      .toBe('Schwarz konnte mit dem Turm den Springer auf D4 gewinnen.');
+  });
+  test('Zurückschlagen', () => {
+    expect(missed(START, 'e4 e5 Nf3 Nc6 Bb5 a6 Bxc6', 'h6 Ba4', 'dxc6 O-O')).toMatchObject({
+      kind: 'missed-recapture', text: 'Schwarz hat nicht zurückgeschlagen, obwohl der Bauer den Läufer auf C6 nehmen konnte.',
+    });
+  });
+  test('Umwandeln', () => {
+    expect(missed('8/P1k5/8/8/8/8/7P/4K3 w - - 0 1', '', 'h3 Kb7 Kf2 Kxa7', 'a8=Q Kd7')).toMatchObject({
+      kind: 'missed-promotion', text: 'Weiß konnte den Bauern auf A8 in eine Dame verwandeln.',
+    });
+  });
+  test('nichts verpasst: Der Gewinn kommt noch, die Figur wird anders geschlagen, oder die Folge fehlt', () => {
+    expect(missed(W, '', 'a3 h6 Rxd5 Ke7', 'Rxd5 Ke7')).toBeNull();
+    expect(missed('4k3/7p/8/3n4/8/1B6/P7/3RK3 w - - 0 1', '', 'Bxd5 Ke7', 'Rxd5 Ke7')).toBeNull();
+    expect(missed(W, '', 'a3', 'Rxd5')).toBeNull();
+  });
+  test('Schlagen bringt am Ende nichts: keine Behauptung', () => {
+    // Der Springer ist gedeckt, der Turm geht dafür verloren.
+    expect(missed('4k3/8/4p3/3n4/8/8/P7/3RK3 w - - 0 1', '', 'a3 Nf6', 'Rxd5 exd5')).toBeNull();
+  });
+});
+
+test('ruhiger Zug, der Gegner opfert danach freiwillig: kein Gewinn durch den Zug', () => {
+  const rs = reasons('4k3/p7/3b4/8/8/8/P6P/6K1 w - - 0 1', '', 'a3', 'Bxh2+ Kxh2 Ke7');
+  expect(rs.some((r) => r.kind === 'net-material')).toBe(false);
+});
+
+describe('Schlagen, dessen Bilanz offen ist: wenigstens sagen, was geschlagen wird', () => {
+  const said = (fen: string, move: string, pv: string): string | undefined => text(reasons(fen, '', move, pv), 'captures');
+  test('Bauer auf E5 und Zurückschlagen auf E6', () => {
+    expect(said('r1bqkbnr/pppp1ppp/8/4p3/2BnP3/5N2/PPPP1PPP/RNBQK2R w KQkq - 0 4', 'Nxe5', 'Qg5 Bxf7+ Kd8 c3')).toBe('Weiß schlägt den Bauern auf E5.');
+    expect(said('rnb1kb1r/1p3ppp/p3P3/3p2B1/3N4/q7/P1PQ2PP/1R2KB1R b Kkq - 0 12', 'fxe6', 'Rb3 Qd6 Bf4 Qd8 Be2 Bc5 Be5 Rf8'))
+      .toBe('Schwarz schlägt den Bauern auf E6.');
+  });
+  test('nicht neben einem Satz, der mehr sagt, und nicht bei sicherem Verlust', () => {
+    expect(kinds(reasons(START, 'e4 d5', 'exd5', 'Qxd5 Nc3 Qa5'))).not.toContain('captures');
+    expect(kinds(reasons('3rk3/7p/8/p7/3N4/8/7P/R5K1 w - - 0 1', '', 'Rxa5', 'Rxd4 Kf2 Ke7'))).not.toContain('captures');
+  });
+});
+
+describe('Schlagen verbietet sich wegen Matt', () => {
+  test('keine „hängende“ Figur, wenn das Schlagen sofort Matt erlaubt', () => {
+    // cxB5 scheitert an SD6#; der Läufer geht erst nach D6 wirklich verloren.
+    const fen = 'r1bqkb1r/pp1pnppp/2p2n2/1B2N3/4P3/3P4/PPP2PPP/RNBQK2R w KQkq - 0 6';
+    const pv = 'd6 Nc3 cxb5 Nxb5 Ng6 Bg5 a6 Bxf6 gxf6 Nc3';
+    for (const line of [pv, '']) {
+      const rs = reasons(fen, '', 'Nc4', line);
+      expect(rs.some((r) => /ungedeckt|nicht sicher|hängt|schlagen/.test(r.text))).toBe(false);
+    }
+    expect(text(reasons(fen, '', 'Nc4', pv), 'net-material')).toContain('hat Weiß einen Läufer verloren');
+  });
+  test('vorher durch ein Matt geschützt: nicht „schon vorher in Gefahr“', () => {
+    // TxD4 ging vorher wegen TE8# nicht.
+    const rs = reasons('3r2k1/5ppp/8/8/3N4/8/6PP/4R1K1 w - - 0 1', '', 'Rf1', 'Rxd4 h3');
+    expect(rs[0].text).toBe('Nach diesem Zug hängt der Springer auf D4: Er ist ungedeckt, und Schwarz kann ihn mit dem Turm schlagen.');
+  });
+});
+
+describe('Angriff als Vorzug', () => {
+  const attack = (before: string, move: string, pv = ''): string | undefined => {
+    const c = new Chess();
+    before.split(' ').forEach((s) => c.move(s));
+    const from = c.fen();
+    const [uci, ...rest] = [move, ...pv.split(' ').filter(Boolean)].map((s) => { const m = c.move(s); return m.from + m.to; });
+    return fallbackReason(buildContext(from, uci, rest)!)?.text;
+  };
+  test('DH5 greift E5 an und zielt auf F7', () => {
+    expect(attack('e4 e5', 'Qh5', 'Nc6 Nc3')).toBe('Die Dame greift den ungedeckten Bauern auf E5 an und zielt auf F7.');
+    expect(attack('e4 e5 Nc3', 'Qh4')).toBeUndefined(); // E4 ist gedeckt
+    expect(attack('d3 e5 e4 d6', 'Qh5')).toBeUndefined(); // E5 ist gedeckt
+  });
+  test('zusätzliche Deckung nur, wenn sie gebraucht wird', () => {
+    // C3 deckt E4 schon, ein Angreifer: Der zweite Verteidiger zählt. Mit D3 dazu wäre der dritte überflüssig.
+    expect(attack('e4 e5 Nc3 Nf6', 'Qe2')).toBe('Die Dame deckt den Bauern auf E4 zusätzlich.');
+    expect(attack('e4 e5 Nc3 Nf6 d3 a6', 'Qe2')).toBeUndefined();
+  });
+  test('kein Lob, wenn die angreifende Figur selbst hängt', () => {
+    expect(attack('e4 e5 a3 Nf6', 'Qh5')).toBeUndefined();
+  });
+});
+
+describe('Gewinn nur, wenn ganze Folge und Bewertung dazu passen', () => {
+  const FEN = '4k3/p6p/8/3n4/8/8/P7/3RK3 w - - 0 1';
+  const say = (pv: string, score?: number): string => {
+    const c = new Chess(FEN);
+    const [uci, ...rest] = `Rxd5 ${pv}`.split(' ').map((s) => { const m = c.move(s); return m.from + m.to; });
+    return materialReasons(buildContext(FEN, uci, rest)!, score === undefined ? undefined : { kind: 'cp', value: score })
+      .map((r) => r.text).join(' ');
+  };
+  const LINE = 'Ke7 a3 Kf6 a4 Kg6 a5 Kf6 a6 Kf7 Kd2';
+  test('passt', () => {
+    expect(say(LINE)).toBe('Weiß gewinnt den Springer auf D5: Er war ungedeckt.');
+    expect(say(LINE, 900)).toContain('Weiß gewinnt den Springer');
+  });
+  test('hinter dem zehnten Halbzug geht es wieder verloren', () => {
+    expect(say(`${LINE} Ke6 Kc2 Kxd5`)).toBe('Weiß schlägt den Springer auf D5.');
+  });
+  test('Bewertung zu niedrig für das gewonnene Material', () => {
+    expect(say(LINE, 30)).not.toMatch(/gewinnt|gewonnen/);
+  });
+});
+
+describe('angegriffene Figur bleibt stehen', () => {
+  // Die KI holt den Bauern mit DE7 zurück: „verliert“ wäre falsch, „kann geschlagen werden“ stimmt.
+  test('1.e4 e5 2.Nf3 a5', () => {
+    expect(reasons(START, 'e4 e5 Nf3', 'a5', 'Nxe5 Qe7 d4 d6 Nf3 Qxe4+ Be2 Nf6 O-O Qf5')[0]).toMatchObject({
+      kind: 'stays-hanging', polarity: 'bad', term: 'ungedeckt', squares: ['e5', 'f3'],
+      text: 'Der Bauer auf E5 bleibt ungedeckt: Weiß kann ihn mit dem Springer schlagen.',
+    });
+  });
+  test('Gegner schlägt nicht sofort, oder der Bauer war vorher nicht angegriffen: nichts sagen', () => {
+    expect(kinds(reasons(START, 'e4 e5 Nf3', 'a5', 'Nc3 Nc6'))).not.toContain('stays-hanging');
+    expect(kinds(reasons(START, 'd4 d5', 'c4', 'dxc4 Nf3 Nf6 e3 e6 Bxc4'))).not.toContain('stays-hanging');
+  });
+});
+
+describe('Bilanz nennt Feld und schlagende Figur', () => {
+  // Partie aus dem Browser: Der Läufer auf B7 gewinnt den eingesperrten Turm auf A8.
+  const GAME = 'e4 e5 Nf3 b5 Bxb5 Ba6 Bxa6 Nf6';
+  const find = (rs: Reason[], re: RegExp): Reason | undefined => rs.find((r) => re.test(r.text));
+
+  test('5.LB7: neuer Angriff auf eine Figur ohne sicheres Feld', () => {
+    const rs = reasons(START, GAME, 'Bb7', 'c6 O-O Bc5 Bxa8 Bxf2+ Rxf2 Nxe4 Re2');
+    expect(rs.sort((x, y) => y.weight - x.weight)[0])
+      .toMatchObject({ polarity: 'good', text: 'Der Läufer greift den Turm auf A8 an, der kein sicheres Feld hat.' });
+    expect(rs.map((r) => r.text).join()).not.toContain('Material');
+  });
+  test.each([
+    ['O-O', 'Bb7 d6', 'Be7 Bxa8 c6 d3 d5'],
+    ['d3', 'Bb7 d6 O-O c6', 'h5 Bxa8 h4 Nc3'],
+    ['Re1', 'Bb7 d6 O-O c6 d3 g6', 'Ng4 Bxa8 Bh6 Bxh6 Nxh6 d4 O-O b3 exd4'],
+  ])('%s: Der Gewinn drohte schon vorher', (move, before, pv) => {
+    expect(find(reasons(START, `${GAME} ${before}`, move, pv), /gewinnt/)).toMatchObject({
+      kind: 'keeps-winning', text: 'Weiß gewinnt laut KI den Turm auf A8: Der Läufer auf B7 greift ihn weiter an.',
+    });
+  });
+  test('8.TE1: eigener Grund aus der Stellung', () => {
+    const c = new Chess();
+    `${GAME} Bb7 d6 O-O c6 d3 g6`.split(' ').forEach((s) => c.move(s));
+    expect(fallbackReason(buildContext(c.fen(), 'f1e1', ['f6g4'])!)?.text).toBe('Der Turm deckt den Bauern auf E4 zusätzlich.');
+  });
+  test('Verlust einer Figur erst später in der Folge', () => {
+    const rs = reasons('3r2k1/5ppp/8/8/8/2N5/5PPP/6K1 w - - 0 1', '', 'h3', 'Rd3 Kf1 Rxc3 Kg1 Kh8');
+    expect(text(rs, 'net-material'))
+      .toBe('In der erwarteten Zugfolge verliert Weiß den Springer auf C3: Schwarz schlägt ihn mit dem Turm.');
+  });
+  test('mehrere Figuren getauscht: der bisherige Satz bleibt', () => {
+    const rs = reasons(START, 'e4 e5 Nf3 f6 Nxe5', 'fxe5', 'Qh5+ Ke7 Qxe5+ Kf7 Bc4+ d5 Bxd5+ Kg6');
+    expect(text(rs, 'net-material')).toContain('drei Bauern gegen einen Springer getauscht');
+  });
 });

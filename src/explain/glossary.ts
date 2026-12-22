@@ -3,7 +3,7 @@ import type { Term } from './types';
 /** Fachwörter für Einsteiger, je 1–2 Sätze. */
 export const GLOSSARY: Record<Term, { title: string; text: string }> = {
   gabel: {
-    title: 'Gabel',
+    title: 'Gabel (Doppelangriff)',
     text: 'Eine Figur greift zwei oder mehr gegnerische Figuren gleichzeitig an. Oft kann der Gegner nur eine davon retten.',
   },
   fesselung: {
@@ -16,7 +16,7 @@ export const GLOSSARY: Record<Term, { title: string; text: string }> = {
   },
   abzug: {
     title: 'Abzugsangriff',
-    text: 'Eine Figur zieht weg und gibt damit den Angriff einer eigenen Figur frei, die dahinter steht.',
+    text: 'Eine Figur zieht weg und gibt damit den Angriff einer eigenen Figur frei, die dahinter steht. Wird so der König angegriffen, heißt es Abzugsschach.',
   },
   doppelschach: {
     title: 'Doppelschach',
@@ -28,7 +28,7 @@ export const GLOSSARY: Record<Term, { title: string; text: string }> = {
   },
   grundreihenmatt: {
     title: 'Grundreihenmatt',
-    text: 'Ein Turm oder eine Dame setzt den König auf seiner Grundreihe matt, oft weil ihm die eigenen Bauern den Fluchtweg versperren.',
+    text: 'Ein Turm oder eine Dame setzt den König auf seiner Grundreihe matt (bei Weiß Reihe 1, bei Schwarz Reihe 8). Meist versperren ihm die eigenen Bauern den Fluchtweg.',
   },
   entwicklung: {
     title: 'Entwicklung',
@@ -40,7 +40,7 @@ export const GLOSSARY: Record<Term, { title: string; text: string }> = {
   },
   rochade: {
     title: 'Rochade',
-    text: 'König und Turm ziehen in einem einzigen Zug: Der König geht zwei Felder zur Seite, der Turm springt neben ihn. Der König steht danach meist sicherer und der Turm kommt ins Spiel.',
+    text: 'König und Turm ziehen in einem einzigen Zug: Der König geht zwei Felder zur Seite, der Turm springt über ihn auf das Feld daneben. Der König steht danach meist sicherer und der Turm kommt ins Spiel.',
   },
   freibauer: {
     title: 'Freibauer',
