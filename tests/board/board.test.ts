@@ -44,3 +44,128 @@ test('highlight and clear', () => {
   b.clearHighlights();
   expect(c.querySelector('[class*="hl-"]')).toBeNull();
 });
+
+// ---------- Stufe 2: Punkte, Pfeile, Ziehen ----------
+const ptr = (type: string, x = 0, y = 0) =>
+  new MouseEvent(type, { bubbles: true, clientX: x, clientY: y });
+
+test('setDots draws dots on empty and rings on occupied squares, [] clears', () => {
+  const c = document.createElement('div');
+  const b = createBoard(c, { orientation: 'white', showLabels: true, placement: placementFromFen(START_FEN) });
+  b.setDots(['e4', 'e7']);
+  expect(sqEl(c, 'e4').querySelector('span.dot')).not.toBeNull();
+  expect(sqEl(c, 'e4').querySelector('span.dot.capture')).toBeNull();
+  expect(sqEl(c, 'e7').querySelector('span.dot.capture')).not.toBeNull();
+  b.setOrientation('black'); // überlebt Neuaufbau
+  expect(c.querySelectorAll('span.dot')).toHaveLength(2);
+  b.setDots([]);
+  expect(c.querySelectorAll('span.dot')).toHaveLength(0);
+});
+
+test('setArrows creates one overlay with one arrow per entry, [] clears', () => {
+  const c = document.createElement('div');
+  const b = createBoard(c, { orientation: 'white', showLabels: true });
+  b.setArrows([{ from: 'e2', to: 'e4', kind: 'best' }, { from: 'g1', to: 'f3', kind: 'alt' }]);
+  expect(c.querySelectorAll('svg.arrows')).toHaveLength(1);
+  expect(c.querySelectorAll('svg.arrows .arrow')).toHaveLength(2);
+  expect(c.querySelectorAll('svg.arrows .arrow.best')).toHaveLength(1);
+  expect(c.querySelectorAll('svg.arrows .arrow.alt')).toHaveLength(1);
+  b.setOrientation('black');
+  expect(c.querySelectorAll('svg.arrows .arrow')).toHaveLength(2);
+  b.setArrows([]);
+  expect(c.querySelectorAll('svg.arrows .arrow')).toHaveLength(0);
+});
+
+test('arrow coordinates respect orientation', () => {
+  const c = document.createElement('div');
+  const b = createBoard(c, { orientation: 'white', showLabels: true });
+  b.setArrows([{ from: 'a1', to: 'a2', kind: 'best' }]);
+  const line = () => c.querySelector('svg.arrows .arrow line')!;
+  expect(line().getAttribute('x1')).toBe('0.5');
+  expect(line().getAttribute('y1')).toBe('7.5');
+  b.setOrientation('black');
+  expect(line().getAttribute('x1')).toBe('7.5');
+  expect(line().getAttribute('y1')).toBe('0.5');
+});
+
+describe('drag', () => {
+  const setup = () => {
+    const c = document.createElement('div');
+    const taps: string[] = [];
+    const drags: string[] = [];
+    createBoard(c, {
+      orientation: 'white', showLabels: true, placement: placementFromFen(START_FEN),
+      onSquareTap: (s) => taps.push(s),
+      onDragMove: (f, t) => drags.push(`${f}${t}`),
+      canDrag: (s) => s[1] === '2',
+    });
+    return { c, taps, drags };
+  };
+  const orig = document.elementFromPoint;
+  afterEach(() => { document.elementFromPoint = orig; });
+
+  test('drag e2 → e4 calls onDragMove, no tap', () => {
+    const { c, taps, drags } = setup();
+    const e2 = sqEl(c, 'e2'); const e4 = sqEl(c, 'e4');
+    document.elementFromPoint = vi.fn(() => e4);
+    e2.dispatchEvent(ptr('pointerdown', 100, 100));
+    e2.dispatchEvent(ptr('pointermove', 100, 70));
+    expect(c.ownerDocument.querySelector('img.drag-ghost')).not.toBeNull();
+    e2.dispatchEvent(ptr('pointerup', 100, 70));
+    expect(drags).toEqual(['e2e4']);
+    expect(taps).toEqual([]);
+    expect(document.querySelector('img.drag-ghost')).toBeNull();
+  });
+
+  test('pointerdown + pointerup without movement is a tap', () => {
+    const { c, taps, drags } = setup();
+    const e2 = sqEl(c, 'e2');
+    e2.dispatchEvent(ptr('pointerdown', 100, 100));
+    e2.dispatchEvent(ptr('pointerup', 102, 101));
+    expect(taps).toEqual(['e2']);
+    expect(drags).toEqual([]);
+  });
+
+  test('small movement (< 6px) stays a tap', () => {
+    const { c, taps } = setup();
+    const e2 = sqEl(c, 'e2');
+    e2.dispatchEvent(ptr('pointerdown', 100, 100));
+    e2.dispatchEvent(ptr('pointermove', 103, 103));
+    e2.dispatchEvent(ptr('pointerup', 103, 103));
+    expect(taps).toEqual(['e2']);
+  });
+
+  test('no drag when canDrag is false', () => {
+    const { c, drags } = setup();
+    const e7 = sqEl(c, 'e7');
+    document.elementFromPoint = vi.fn(() => sqEl(c, 'e5'));
+    e7.dispatchEvent(ptr('pointerdown', 100, 100));
+    e7.dispatchEvent(ptr('pointermove', 100, 60));
+    e7.dispatchEvent(ptr('pointerup', 100, 60));
+    expect(drags).toEqual([]);
+    expect(document.querySelector('img.drag-ghost')).toBeNull();
+  });
+
+  test('pointercancel aborts the drag', () => {
+    const { c, taps, drags } = setup();
+    const e2 = sqEl(c, 'e2');
+    document.elementFromPoint = vi.fn(() => sqEl(c, 'e4'));
+    e2.dispatchEvent(ptr('pointerdown', 100, 100));
+    e2.dispatchEvent(ptr('pointermove', 100, 60));
+    e2.dispatchEvent(ptr('pointercancel', 100, 60));
+    expect(document.querySelector('img.drag-ghost')).toBeNull();
+    expect(drags).toEqual([]);
+    expect(taps).toEqual([]);
+  });
+
+  test('dropping on the origin square calls neither', () => {
+    const { c, taps, drags } = setup();
+    const e2 = sqEl(c, 'e2');
+    document.elementFromPoint = vi.fn(() => e2);
+    e2.dispatchEvent(ptr('pointerdown', 100, 100));
+    e2.dispatchEvent(ptr('pointermove', 100, 90));
+    e2.dispatchEvent(ptr('pointerup', 100, 90));
+    expect(drags).toEqual([]);
+    expect(taps).toEqual([]);
+  });
+});
