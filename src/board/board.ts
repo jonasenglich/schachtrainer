@@ -3,7 +3,7 @@ import type { PieceCode, Placement } from '../core/fen';
 import type { Orientation } from '../core/types';
 export type { Orientation } from '../core/types';
 export type HighlightKind = 'selected' | 'correct' | 'wrong' | 'target' | 'lastmove';
-export interface BoardArrow { from: Square; to: Square; kind: 'best' | 'alt' }
+export interface BoardArrow { from: Square; to: Square; kind: 'best' | 'alt' | 'threat' }
 
 export interface BoardOptions {
   orientation: Orientation;
