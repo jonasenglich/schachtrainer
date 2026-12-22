@@ -2,49 +2,11 @@
 import { test, expect, vi } from 'vitest';
 import { Chess } from 'chess.js';
 import { EngineClient, type EngineTransport } from '../../src/engine/engineClient';
-
-// Das Projekt hat keine @types/node; createRequire deshalb hier lokal typisiert.
-type NodeRequire = ((id: string) => unknown) & { cache: Record<string, unknown> };
-const { createRequire } = (await import(/* @vite-ignore */ 'node:module' as string)) as {
-  createRequire(url: string): NodeRequire;
-};
-const requireNode = createRequire(import.meta.url);
-
-type NodeStockfish = { processCommand(cmd: string): void; terminate(): void };
-type StockfishFactory = ((variant: string, onLine: (line: string) => void) => NodeStockfish) & {
-  findEngine(variant: string): string;
-};
-const stockfish = requireNode('stockfish') as StockfishFactory;
-const ENGINE_FILE = stockfish.findEngine('lite-single');
+import { nodeTransport } from './nodeEngine';
 
 const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 const AFTER_E4 = 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1';
 const AFTER_E4_E5 = 'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2';
-
-/**
- * Echter Stockfish (lite-single) in Node hinter dem EngineTransport.
- * Eigenheiten der Node-Schnittstelle:
- * - Das Engine-Modul ist ein Singleton und überschreibt beim ersten Start sein `module.exports`;
- *   für eine frische Engine pro Test wird es deshalb aus dem require-Cache genommen.
- * - `quit` ruft `process.exit()` auf und wird hier nicht weitergereicht; `terminate` schickt
- *   stattdessen `stop`, damit keine verwaiste Suche weiterrechnet.
- */
-function nodeTransport(): EngineTransport {
-  delete requireNode.cache[ENGINE_FILE];
-  let listener: (line: string) => void = () => {};
-  let alive = true;
-  const sf = stockfish('lite-single', line => { if (alive) listener(line); });
-  return {
-    post: cmd => { if (alive && cmd !== 'quit') sf.processCommand(cmd); },
-    onLine: cb => { listener = cb; },
-    terminate: () => {
-      if (!alive) return;
-      sf.processCommand('stop');
-      alive = false;
-      sf.terminate();
-    },
-  };
-}
 
 function uciToMoveObj(uci: string): { from: string; to: string; promotion?: string } {
   const m: { from: string; to: string; promotion?: string } = { from: uci.slice(0, 2), to: uci.slice(2, 4) };
@@ -188,3 +150,95 @@ test('trailing lines of a stopped search never reach the next one (scripted engi
   expect(bUpdates).toEqual(['c7c5', 'e7e5']);
   expect(aUpdates).toEqual(['e2e4']);
 });
+
+/** Skript-Engine: merkt sich alle Befehle, Antworten kommen von Hand über `emit`. */
+function scripted() {
+  const sent: string[] = [];
+  const io = { emit: (_line: string): void => {} };
+  const transport: EngineTransport = { post: c => sent.push(c), onLine: cb => { io.emit = cb; }, terminate() {} };
+  const flush = () => new Promise<void>(r => setTimeout(r, 0));
+  return { client: new EngineClient(transport), sent, emit: (l: string) => io.emit(l), flush };
+}
+
+test('search sends options and limits; the next analysis restores the defaults', async () => {
+  const { client, sent, emit, flush } = scripted();
+  const weak = client.search(START, { depth: 4, movetime: 200, multiPv: 256, elo: 1500 });
+  expect(sent).toEqual([
+    'setoption name MultiPV value 256',
+    'setoption name UCI_LimitStrength value true',
+    'setoption name UCI_Elo value 1500',
+    `position fen ${START}`,
+    'go depth 4 movetime 200',
+  ]);
+  emit('info depth 4 multipv 1 score cp 30 pv e2e4');
+  emit('bestmove g1f3');
+  expect(await weak).toEqual({
+    best: 'g1f3', stopped: false,
+    lines: [{ multipv: 1, depth: 4, score: { kind: 'cp', value: 30 }, pv: ['e2e4'] }],
+  });
+  await flush();
+  sent.length = 0;
+  void client.analyze(AFTER_E4, 12, () => {});
+  expect(sent).toEqual([
+    'setoption name MultiPV value 3',
+    'setoption name UCI_LimitStrength value false',
+    `position fen ${AFTER_E4}`,
+    'go depth 12',
+  ]);
+});
+
+test('options wait for bestmove and are restored after a superseded search', async () => {
+  const { client, sent, emit, flush } = scripted();
+  void client.analyze(START, 20, () => {});
+  const weak = client.search(AFTER_E4, { depth: 5, skillLevel: 3 });
+  // Solange die alte Suche läuft, geht nur `stop` raus.
+  expect(sent).toEqual([`position fen ${START}`, 'go depth 20', 'stop']);
+  emit('bestmove e2e4');
+  await flush();
+  expect(sent.slice(3)).toEqual(['setoption name Skill Level value 3', `position fen ${AFTER_E4}`, 'go depth 5']);
+
+  sent.length = 0;
+  void client.analyze(START, 12, () => {});
+  expect(await weak).toBeNull();
+  expect(sent).toEqual(['stop']);
+  emit('bestmove e7e5');
+  await flush();
+  expect(sent.slice(1)).toEqual(['setoption name Skill Level value 20', `position fen ${START}`, 'go depth 12']);
+});
+
+test('a waiting search that never starts leaves no options behind', async () => {
+  const { client, sent, emit, flush } = scripted();
+  void client.analyze(START, 20, () => {});
+  const weak = client.search(AFTER_E4, { depth: 5, elo: 1400, multiPv: 1 });
+  void client.analyze(AFTER_E4_E5, 12, () => {});
+  expect(await weak).toBeNull();
+  emit('bestmove e2e4');
+  await flush();
+  expect(sent.slice(3)).toEqual([`position fen ${AFTER_E4_E5}`, 'go depth 12']);
+});
+
+test('search reports a stop and refuses to run without a limit', async () => {
+  const { client, sent, emit } = scripted();
+  await expect(client.search(START, {})).rejects.toThrow();
+  expect(sent).toEqual([]);
+  const p = client.search(START, { movetime: 500 });
+  void client.stop();
+  emit('info depth 3 multipv 1 score cp 30 pv e2e4');
+  emit('bestmove e2e4');
+  expect(await p).toMatchObject({ best: 'e2e4', stopped: true });
+});
+
+test('real engine: weak search, then a normal analysis with three lines', async () => {
+  const c = new EngineClient(nodeTransport()); await c.init();
+  const all = await c.search(START, { depth: 3, multiPv: 256 });
+  expect(all!.lines.length).toBe(20);
+  const t = Date.now();
+  const timed = await c.search(START, { movetime: 100, elo: 1400 });
+  expect(Date.now() - t).toBeLessThan(2000);
+  expect(new Chess(START).move(uciToMoveObj(timed!.best!))).toBeTruthy();
+  const lines = await c.analyze(START, 8, () => {});
+  expect(lines!.map(l => l.depth)).toEqual([8, 8, 8]);
+  expect(c.isDisposed).toBe(false);
+  c.dispose();
+  expect(c.isDisposed).toBe(true);
+}, T);

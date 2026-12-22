@@ -13,16 +13,38 @@ export interface EngineTransport {
 
 const INIT_TIMEOUT_MS = 15_000;
 const MULTI_PV = 3;
+const FULL_SKILL = 20;
+
+/** Grenzen und Einstellungen einer einzelnen Suche. Ohne Angabe gilt volle Stärke mit 3 Linien. */
+export interface SearchLimits {
+  depth?: number;
+  /** Höchste Rechenzeit in Millisekunden. */
+  movetime?: number;
+  /** Anzahl Linien, höchstens 256 (dann werden alle legalen Züge bewertet). */
+  multiPv?: number;
+  /** Stockfish „Skill Level“ 0…20. */
+  skillLevel?: number;
+  /** Stockfish „UCI_Elo“ 1320…3190 (schaltet UCI_LimitStrength ein). */
+  elo?: number;
+}
+
+export interface SearchResult {
+  /** `bestmove` der Engine; bei begrenzter Stärke oft nicht der Zug der ersten Linie. null: kein Zug möglich. */
+  best: string | null;
+  lines: EngineLine[];
+  /** Durch `stop()` vorzeitig beendet. */
+  stopped: boolean;
+}
 
 interface Search {
   fen: string;
-  depth: number;
+  limits: SearchLimits;
   onUpdate: (lines: EngineLine[]) => void;
   /** Neueste Fassung jeder `multipv`-Linie. */
   lines: Map<number, EngineLine>;
   /** Abgeschlossen (Ergebnis geliefert, abgelöst oder Fehler): keine Meldungen mehr. */
   done: boolean;
-  resolve: (lines: EngineLine[] | null) => void;
+  resolve: (result: SearchResult | null) => void;
   reject: (err: Error) => void;
 }
 
@@ -30,6 +52,16 @@ interface InitState {
   waitingFor: 'uciok' | 'readyok';
   resolve: () => void;
   reject: (err: Error) => void;
+}
+
+/** UCI-Optionen einer Suche; `null` = Wert ist egal, bleibt wie er ist. */
+function optionsFor(l: SearchLimits): Array<[name: string, value: string | null]> {
+  return [
+    ['MultiPV', String(l.multiPv ?? MULTI_PV)],
+    ['Skill Level', String(l.skillLevel ?? FULL_SKILL)],
+    ['UCI_LimitStrength', String(l.elo !== undefined)],
+    ['UCI_Elo', l.elo === undefined ? null : String(l.elo)],
+  ];
 }
 
 function sorted(lines: Map<number, EngineLine>): EngineLine[] {
@@ -56,6 +88,8 @@ export class EngineClient {
   /** Befehle, die nach dem aktuellen Aufrufstapel gesendet werden (siehe `send`). */
   private outbox: string[] = [];
   private inHandler = false;
+  /** Zuletzt gesetzte UCI-Optionen (anfangs: Stand nach `init()`). */
+  private readonly applied = new Map(optionsFor({}));
 
   constructor(private readonly t: EngineTransport) {
     t.onLine(text => {
@@ -96,11 +130,30 @@ export class EngineClient {
    * `null`, wenn eine neuere Analyse sie ablöst oder der Client beendet wird.
    */
   analyze(fen: string, depth: number, onUpdate: (lines: EngineLine[]) => void): Promise<EngineLine[] | null> {
+    return this.search(fen, { depth }, onUpdate).then(r => r && r.lines);
+  }
+
+  /** `dispose()` wurde aufgerufen (kein Fehler, nur Ende). */
+  get isDisposed(): boolean {
+    return this.disposed;
+  }
+
+  /**
+   * Wie `analyze`, aber mit eigenen Grenzen und Spielstärke nur für diese Suche; die nächste Suche
+   * läuft wieder mit ihren eigenen Werten. `null`, wenn abgelöst oder beendet.
+   */
+  search(
+    fen: string, limits: SearchLimits, onUpdate: (lines: EngineLine[]) => void = () => {},
+  ): Promise<SearchResult | null> {
     if (this.error) return Promise.reject(this.error);
     if (this.disposed) return Promise.resolve(null);
 
-    return new Promise<EngineLine[] | null>((resolve, reject) => {
-      const s: Search = { fen, depth, onUpdate, lines: new Map(), done: false, resolve, reject };
+    if (limits.depth === undefined && limits.movetime === undefined) {
+      return Promise.reject(new Error('Suche ohne Grenze'));
+    }
+
+    return new Promise<SearchResult | null>((resolve, reject) => {
+      const s: Search = { fen, limits, onUpdate, lines: new Map(), done: false, resolve, reject };
       // Wer noch wartet, kommt nie mehr dran.
       if (this.next) this.finish(this.next, null);
       if (this.running) {
@@ -159,8 +212,15 @@ export class EngineClient {
   private start(s: Search): void {
     this.running = s;
     this.stopSent = false;
+    // Hier läuft sicher keine Suche: der einzige Ort, an dem Optionen gesetzt werden dürfen.
+    for (const [name, value] of optionsFor(s.limits)) {
+      if (value === null || this.applied.get(name) === value) continue;
+      this.applied.set(name, value);
+      this.send(`setoption name ${name} value ${value}`);
+    }
+    const { depth, movetime } = s.limits;
     this.send(`position fen ${s.fen}`);
-    this.send(`go depth ${s.depth}`);
+    this.send('go' + (depth === undefined ? '' : ` depth ${depth}`) + (movetime === undefined ? '' : ` movetime ${movetime}`));
   }
 
   /**
@@ -190,7 +250,7 @@ export class EngineClient {
     this.send('stop');
   }
 
-  private finish(s: Search, result: EngineLine[] | null): void {
+  private finish(s: Search, result: SearchResult | null): void {
     if (s.done) return;
     s.done = true;
     s.resolve(result);
@@ -224,9 +284,10 @@ export class EngineClient {
     if (best) {
       const s = this.running;
       if (!s) return; // Kein `go` offen: verirrte Zeile.
+      const stopped = this.stopSent;
       this.running = null;
       this.stopSent = false;
-      this.finish(s, best.best === null ? [] : sorted(s.lines));
+      this.finish(s, { best: best.best, lines: best.best === null ? [] : sorted(s.lines), stopped });
       this.flushStopWaiters();
       const n = this.next;
       this.next = null;
