@@ -44,7 +44,7 @@ test('pawn vs piece tie-break by case (bishop/pawn on c3)', () => {
   expect(uciOf(fen, 'bxc3')).toEqual({ kind: 'move', uci: 'b2c3' });
 });
 test('pawn vs piece tie-break by case (queen/pawn on e5)', () => {
-  const fen = '4k3/8/8/4p2Q/3P4/8/8/4K3 w - - 0 1';
+  const fen = '3k4/8/8/4p2Q/3P4/8/8/4K3 w - - 0 1';
   expect(uciOf(fen, 'Dxe5')).toEqual({ kind: 'move', uci: 'h5e5' });
   expect(uciOf(fen, 'dxe5')).toEqual({ kind: 'move', uci: 'd4e5' });
 });

@@ -223,4 +223,56 @@ describe('analysisScreen', () => {
     q(root, '[data-action="new-start"]').click();
     expect(fake.calls.at(-1)!.fen).toBe(START_FEN);
   });
+  test('context row sits above the input row', () => {
+    const { root } = setup();
+    const ctx = q(root, '.context');
+    const inputRow = q(root, '.input-row');
+    expect(ctx.compareDocumentPosition(inputRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  test('keyboard closes after a typed move, stays open after invalid or ambiguous input', async () => {
+    const { root } = setup(fakeEngine(), { fen: '8/4P3/8/8/8/p7/k7/4K3 w - - 0 1' });
+    await flush();
+    const input = root.querySelector<HTMLInputElement>('[data-testid="move-input"]')!;
+    input.focus();
+    type(root, 'Xyz');
+    expect(document.activeElement).toBe(input);
+    type(root, 'e8');
+    expect(document.activeElement).toBe(input);
+    q(root, '[data-testid="input-option"]').click();
+    expect(document.activeElement).not.toBe(input);
+    input.focus();
+    type(root, 'Kb2');
+    expect(q(root, '.moves').textContent).toContain('KB2');
+    expect(document.activeElement).not.toBe(input);
+  });
+
+  test('a board move clears leftover input text', async () => {
+    const { root } = setup();
+    await flush();
+    const input = root.querySelector<HTMLInputElement>('[data-testid="move-input"]')!;
+    input.value = 'sf3';
+    tap(root, 'e2');
+    tap(root, 'e4');
+    expect(q(root, '.moves').textContent).toContain('E4');
+    expect(input.value).toBe('');
+  });
+
+  test('FEN with the side not to move in check is rejected', async () => {
+    const { root, fake } = setup();
+    await flush();
+    vi.spyOn(window, 'prompt').mockReturnValueOnce('4k3/8/8/8/8/8/8/4R1K1 w - - 0 1');
+    const alert = vi.spyOn(window, 'alert').mockImplementation(() => {});
+    q(root, '[data-action="more"]').click();
+    q(root, '[data-action="enter-fen"]').click();
+    expect(alert).toHaveBeenCalledWith('Diese Stellung ist ungültig.');
+    expect(fake.calls).toHaveLength(1);
+    expect(fake.calls[0].fen).toBe(START_FEN);
+  });
+
+  test('an illegal params.fen falls back to the start position', async () => {
+    const { fake } = setup(fakeEngine(), { fen: '4k3/8/8/8/8/8/8/4R1K1 w - - 0 1' });
+    await flush();
+    expect(fake.calls[0].fen).toBe(START_FEN);
+  });
 });

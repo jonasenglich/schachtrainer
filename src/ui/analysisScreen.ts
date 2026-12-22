@@ -23,12 +23,24 @@ const nextFrame: Schedule = (cb) => {
 };
 const DEPTH = 18;
 
-function makeTree(fen?: string): MoveTree {
-  try { return new MoveTree(fen ?? START_FEN); } catch { return new MoveTree(START_FEN); }
+/**
+ * Gültig für chess.js und das Brett, und die Seite, die NICHT am Zug ist, steht nicht im Schach
+ * (chess.js erlaubt das, Stockfish bricht dabei ab).
+ */
+function isValidFen(fen: string): boolean {
+  try {
+    const f = new Chess(fen).fen().split(' ');
+    placementFromFen(fen);
+    f[1] = f[1] === 'w' ? 'b' : 'w';
+    f[3] = '-';
+    return !new Chess(f.join(' ')).isCheck();
+  } catch {
+    return false;
+  }
 }
 
-function isValidFen(fen: string): boolean {
-  try { new Chess(fen); placementFromFen(fen); return true; } catch { return false; }
+function makeTree(fen?: string): MoveTree {
+  return new MoveTree(fen && isValidFen(fen) ? fen : START_FEN);
 }
 
 export function analysisScreen(
@@ -103,8 +115,8 @@ export function analysisScreen(
         view.lines,
         h('div', { class: 'moves-row' }, movesEl, variation),
         h('div', { class: 'nav' }, navStart, navBack, navFwd, navEnd, engineMove),
-        h('div', { class: 'input-row' }, input, playInput),
-        context);
+        context, // über der Eingabe, damit die iOS-Tastatur Fehler und Auswahl nicht verdeckt
+        h('div', { class: 'input-row' }, input, playInput));
       el = screenEl;
       root.append(screenEl);
 
@@ -138,7 +150,6 @@ export function analysisScreen(
       }
       function rebuild(fen: string): void {
         tree = new MoveTree(fen); // alte Knoten fallen weg, nie mehr goTo auf sie
-        input.value = '';
         update();
       }
 
@@ -191,7 +202,7 @@ export function analysisScreen(
 
       function renderCtx(): void {
         renderContext(context, { error: inputError, options, siblings: tree.siblings(tree.current) },
-          (uci) => { input.value = ''; play(uci); }, goTo);
+          (uci) => { input.blur(); play(uci); }, goTo);
       }
       function clearInputState(): void {
         if (!inputError && options.length === 0) return;
@@ -203,7 +214,8 @@ export function analysisScreen(
         const text = input.value;
         if (!text.trim()) return;
         const r = parseMoveInput(text, tree.current.fen);
-        if (r.kind === 'move') { input.value = ''; play(r.uci); return; }
+        if (r.kind === 'move') { input.blur(); play(r.uci); return; } // Tastatur zu, Stellung sichtbar
+        // Bei Fehler oder Auswahl bleibt der Fokus, damit man korrigieren kann.
         inputError = r.kind === 'invalid';
         options = r.kind === 'ambiguous' ? r.options : [];
         renderCtx();
@@ -222,6 +234,7 @@ export function analysisScreen(
         }
         over = gameOverText(node.fen);
         lines = [];
+        input.value = ''; // kein alter Text gegen die neue Stellung
         inputError = false;
         options = [];
         renderMoveList(movesEl, tree, goTo);

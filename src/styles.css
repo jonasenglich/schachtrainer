@@ -12,13 +12,11 @@ body { font-family: system-ui, -apple-system, sans-serif; }
   --chrome-height: calc(160px + env(safe-area-inset-top) + env(safe-area-inset-bottom));
   --board-size: min(100vw, calc(100dvh - var(--chrome-height)));
 }
+/* Untergrenze 352px (44px je Feld): Ist der Bildschirm zu niedrig (Safari-Tab), scrollt die Seite,
+   statt dass das Brett zu klein wird. */
 .drill[data-mode="name"] {
   --chrome-height: calc(330px + env(safe-area-inset-top) + env(safe-area-inset-bottom));
-  --board-size: min(100vw, calc(100dvh - var(--chrome-height)));
-}
-.screen.analysis {
-  --chrome-height: calc(300px + env(safe-area-inset-top) + env(safe-area-inset-bottom));
-  --board-size: min(100vw, calc(100dvh - var(--chrome-height)));
+  --board-size: min(100vw, max(352px, calc(100dvh - var(--chrome-height))));
 }
 
 .notice { padding: 8px 12px; background: #fde8e8; color: #7a1f1f; text-align: center; }
@@ -54,7 +52,7 @@ body { font-family: system-ui, -apple-system, sans-serif; }
   opacity: 1;
   pointer-events: none;
   position: relative;
-  z-index: 2;
+  z-index: 3; /* Ebenen: Figur/Punkt 1 < Pfeile 2 < Beschriftung 3 */
 }
 
 /* Besetztes Feld: Beschriftung rechts unten, kleiner, volle Deckkraft */
@@ -62,7 +60,7 @@ body { font-family: system-ui, -apple-system, sans-serif; }
   position: absolute;
   right: 2px;
   bottom: 2px;
-  z-index: 2;
+  z-index: 3;
   font-size: calc(var(--sq) * 0.22);
   opacity: 1;
   padding: 1px 3px;
@@ -229,7 +227,7 @@ button { font: inherit; touch-action: manipulation; }
   border-radius: 50%;
   background: rgba(0, 0, 0, 0.35);
   pointer-events: none;
-  z-index: 1; /* unter .sq-label (z-index 2) */
+  z-index: 1; /* unter .sq-label (z-index 3) */
 }
 .dot.capture {
   width: 90%;
@@ -250,7 +248,7 @@ svg.arrows {
   width: 100%;
   height: 100%;
   pointer-events: none;
-  z-index: 4;
+  z-index: 2; /* über den Figuren, unter der Beschriftung */
 }
 svg.arrows .arrow line { stroke-width: 0.16; stroke-linecap: butt; }
 svg.arrows .arrow.best line { stroke: #2e9e4f; }
@@ -295,10 +293,8 @@ svg.arrows .arrow.alt polygon { fill: rgba(47, 128, 237, 0.55); }
    + Zugliste 44 + Navigation 44 + Eingabe 44 + Kontext 44 = 400. Das Brett bekommt den Rest. */
 .screen.analysis {
   --chrome-height: calc(400px + env(safe-area-inset-top) + env(safe-area-inset-bottom));
-  --board-size: min(100vw, calc(100dvh - var(--chrome-height)));
-  height: 100dvh;
-  min-height: 0;
-  overflow: hidden;
+  /* Mindestens 352px (44px je Feld); bei niedrigem Fenster scrollt die Seite senkrecht. */
+  --board-size: min(100vw, max(352px, calc(100dvh - var(--chrome-height))));
 }
 .analysis > * { width: 100%; box-sizing: border-box; flex: none; }
 .analysis > .board-holder { width: var(--board-size); }
@@ -403,7 +399,8 @@ svg.arrows .arrow.alt polygon { fill: rgba(47, 128, 237, 0.55); }
   color: inherit;
   font-size: 16px; /* < 16px würde iOS beim Fokus zoomen lassen */
 }
-.context { overflow: hidden; white-space: nowrap; }
+.context { overflow-x: auto; overflow-y: hidden; white-space: nowrap; scrollbar-width: none; overscroll-behavior-x: contain; }
+.context::-webkit-scrollbar { display: none; }
 .ctx-label { flex: none; font-size: 13px; color: #aab; }
 .chip {
   flex: none;
