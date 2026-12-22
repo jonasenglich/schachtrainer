@@ -16,6 +16,8 @@ export function toDisplaySan(san: string): string {
   const first = san[0];
   if (PIECE_DE[first]) return PIECE_DE[first] + upperDest(san.slice(1));
   const d = upperDest(san);
+  // Bauernschlag: Linienbuchstabe bleibt klein (exD5), sonst Bauernzug ganz groß (E4, E8=D)
+  if (/^[a-h]x/.test(san)) return d;
   return d[0].toUpperCase() + d.slice(1);
 }
 
@@ -36,8 +38,9 @@ export function parseMoveInput(input: string, fen: string): ParseResult {
 
   const entries = moves.map(m => {
     const uci = m.from + m.to + (m.promotion ?? '');
+    const castle = m.san.startsWith('O-O');
     const cands = new Set<string>([norm(m.san), norm(toDisplaySan(m.san)), norm(uci)]);
-    if (m.piece !== 'p' && !m.san.startsWith('O-O')) {
+    if (m.piece !== 'p' && !castle) {
       const en = m.piece.toUpperCase();
       const de = PIECE_DE[en];
       for (const p of [en, de]) {
@@ -45,15 +48,24 @@ export function parseMoveInput(input: string, fen: string): ParseResult {
         cands.add(norm(p) + norm(m.to));
       }
     }
-    return { uci, display: toDisplaySan(m.san), cands: [...cands] };
+    return { uci, display: toDisplaySan(m.san), cands: [...cands], pawn: m.piece === 'p', castle };
   });
 
+  const first = input.trim()[0] ?? '';
+  const resolve = (hits: typeof entries): ParseResult => {
+    if (hits.some(h => h.pawn) && hits.some(h => !h.pawn)) {
+      if (/[KDTLSNBRQ]/.test(first)) hits = hits.filter(h => !h.pawn);
+      else if (/[a-h]/.test(first)) hits = hits.filter(h => h.pawn);
+    }
+    if (hits.length === 1) return { kind: 'move', uci: hits[0].uci };
+    return { kind: 'ambiguous', options: hits.map(({ uci, display }) => ({ uci, display })) };
+  };
+
   const exact = entries.filter(e => e.cands.includes(q));
-  if (exact.length === 1) return { kind: 'move', uci: exact[0].uci };
-  if (exact.length > 1) return { kind: 'ambiguous', options: exact.map(({ uci, display }) => ({ uci, display })) };
+  if (exact.length > 0) return resolve(exact);
   if (q.length >= 2) {
-    const pre = entries.filter(e => e.cands.some(c => c.startsWith(q)));
-    if (pre.length > 0) return { kind: 'ambiguous', options: pre.map(({ uci, display }) => ({ uci, display })) };
+    const pre = entries.filter(e => !e.castle && e.cands.some(c => c.startsWith(q)));
+    if (pre.length > 0) return resolve(pre);
   }
   return { kind: 'invalid' };
 }
