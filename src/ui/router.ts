@@ -8,6 +8,14 @@ export interface Screen {
 export type Go = (n: ScreenName, params?: unknown) => void;
 export type ScreenFactory = (go: Go, params?: unknown) => Screen;
 
+function safeUnmount(screen: Screen | null): void {
+  try {
+    screen?.unmount();
+  } catch (err) {
+    console.error(err);
+  }
+}
+
 export function createRouter(
   root: HTMLElement,
   screens: Record<ScreenName, ScreenFactory>,
@@ -16,7 +24,7 @@ export function createRouter(
   let active: Screen | null = null;
 
   const go: Go = (n, params) => {
-    active?.unmount();
+    safeUnmount(active);
     active = null;
     root.replaceChildren();
     currentName = n;
@@ -25,9 +33,10 @@ export function createRouter(
       active = screen;
       screen.mount(root);
     } catch (err) {
+      safeUnmount(active);
+      active = null;
       if (n === 'home') throw err;
       console.error(err);
-      active = null;
       root.replaceChildren();
       go('home');
       const notice = document.createElement('div');
