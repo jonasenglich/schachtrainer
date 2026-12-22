@@ -42,7 +42,7 @@ export function settingsScreen(go: Go): Screen {
         topbar(go, 'Einstellungen'),
         h('section', { class: 'group' }, toggle('Beschriftung', 'toggle-labels', s.showLabels, (v) => update({ showLabels: v }))),
         choice('Standard-Sicht', [['white', 'Weiß unten'], ['black', 'Schwarz unten']], s.orientation, (v) => update({ orientation: v })),
-        choice('Erklär-Stufe (wirkt ab Stufe 3)', LEVELS, s.explainLevel, (v) => update({ explainLevel: v })),
+        choice('Erklär-Stufe', LEVELS, s.explainLevel, (v) => update({ explainLevel: v })),
         h('section', { class: 'group' }, reset),
       );
       root.append(el);

@@ -1,4 +1,5 @@
-export type ScreenName = 'home' | 'board' | 'drill' | 'settings' | 'analysis';
+export type ScreenName = 'home' | 'board' | 'drill' | 'settings' | 'analysis'
+  | 'play' | 'openings' | 'opening-learn' | 'opening-practice';
 
 export interface Screen {
   mount(root: HTMLElement): void;

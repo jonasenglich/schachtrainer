@@ -1,4 +1,5 @@
 import { afterEach, vi } from 'vitest';
+import { homeScreen } from '../../src/ui/homeScreen';
 import { createRouter, type Screen, type ScreenName } from '../../src/ui/router';
 
 function fake(name: string, log: string[]): Screen {
@@ -28,6 +29,7 @@ test('router passes go and params to the factory', () => {
   const noop = () => ({ mount() {}, unmount() {} });
   const router = createRouter(root, {
     home: noop, board: noop, settings: noop, analysis: noop,
+    play: noop, openings: noop, 'opening-learn': noop, 'opening-practice': noop,
     drill: (go, params) => { seen = params; expect(typeof go).toBe('function'); return noop(); },
   });
   router.go('drill', { mode: 'name' });
@@ -38,7 +40,8 @@ afterEach(() => { vi.restoreAllMocks(); });
 
 const NOTICE = 'Das hat nicht geklappt. Bitte nochmal versuchen.';
 const okScreen = (): Screen => ({ mount(r) { r.append(Object.assign(document.createElement('p'), { textContent: 'ok' })); }, unmount() {} });
-const allOk = () => ({ home: okScreen, board: okScreen, drill: okScreen, settings: okScreen, analysis: okScreen });
+const allOk = () => ({ home: okScreen, board: okScreen, drill: okScreen, settings: okScreen, analysis: okScreen,
+  play: okScreen, openings: okScreen, 'opening-learn': okScreen, 'opening-practice': okScreen });
 
 test('router > falls back to home when a screen throws', () => {
   const err = vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -88,4 +91,14 @@ test('router > a throwing unmount does not wedge the router', () => {
   expect(router.current()).toBe('home');
   expect(root.textContent).toBe('ok');
   expect(err).toHaveBeenCalled();
+});
+
+test('home screen opens play and openings', () => {
+  const root = document.createElement('div');
+  const seen: ScreenName[] = [];
+  homeScreen((n) => seen.push(n)).mount(root);
+  const tile = (label: string) => [...root.querySelectorAll('button')].find((b) => b.textContent?.startsWith(label))!;
+  tile('Gegen die KI').click();
+  tile('Eröffnungen').click();
+  expect(seen).toEqual(['play', 'openings']);
 });
