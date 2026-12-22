@@ -5,9 +5,10 @@ const ACTIVE: { label: string; hint: string; go: (go: Go) => void }[] = [
   { label: 'Brett ansehen', hint: 'Alle Felder mit Namen', go: (go) => go('board') },
   { label: 'Feld finden', hint: 'Namen sehen, Feld tippen', go: (go) => go('drill', { mode: 'find' }) },
   { label: 'Feld benennen', hint: 'Feld sehen, Namen eingeben', go: (go) => go('drill', { mode: 'name' }) },
+  { label: 'Analyse', hint: 'Züge ausprobieren, KI rechnet mit', go: (go) => go('analysis') },
   { label: 'Einstellungen', hint: 'Beschriftung, Sicht, Stufe', go: (go) => go('settings') },
 ];
-const SOON = ['Gegen die KI', 'Eröffnungen', 'Analyse', 'Aufgaben'];
+const SOON = ['Gegen die KI', 'Eröffnungen', 'Aufgaben'];
 
 export function homeScreen(go: Go): Screen {
   let el: HTMLElement | null = null;
