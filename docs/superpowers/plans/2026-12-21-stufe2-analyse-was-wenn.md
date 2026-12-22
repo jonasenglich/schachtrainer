@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - Alle Regeln aus Stufe 1 gelten weiter: Deutsch, iPhone 13 Safari/standalone, Tippflächen ≥ 44 px, `touch-action: manipulation`, offline, keine API-Keys, Basis-Pfad `/schachtrainer/`, Git-E-Mail `jonas.englich@gmail.com`.
-- **Notation (Festlegung):** Züge werden in deutscher Kurznotation angezeigt, **Felder immer in Großbuchstaben**: `SF3`, `LxC4`, `E4`, `ExD5`, `O-O`, `E8=D+`, `DxH7#`. Figuren: K König, D Dame, T Turm, L Läufer, S Springer; Bauern haben keinen Buchstaben.
+- **Notation (Festlegung):** Züge werden in deutscher Kurznotation angezeigt, **Felder immer in Großbuchstaben**: `SF3`, `LxC4`, `E4`, `exD5`, `O-O`, `E8=D+`, `DxH7#` (nur das Zielfeld groß; Linien-Buchstaben davor bleiben klein, sonst wäre `dxE5` vom Damenzug `DxE5` nicht zu unterscheiden). Figuren: K König, D Dame, T Turm, L Läufer, S Springer; Bauern haben keinen Buchstaben.
 - **Eingabe** von Zügen nimmt jede Schreibweise an: deutsch oder englisch (`Sg5`, `Ng5`, `SG5`, `sg5`), mit oder ohne `x`, `+`, `#`, Leerzeichen; Rochade `O-O`/`0-0`; UCI (`g1f3`).
 - **Bewertung** wird immer aus Sicht von Weiß angezeigt (`+0,4` heißt Weiß steht besser), mit deutschem Dezimalkomma, eine Nachkommastelle.
 - Engine: **nur** `stockfish-19-lite-single` (keine Cross-Origin-Isolation nötig). Er läuft in einem Web Worker; die Oberfläche darf nie hängen.
@@ -407,7 +407,7 @@ test('canDrag only for side to move', () => { /* e2 true, e7 false */ });
 5. Drei Linien-Zeilen (`button.pv-line`, `data-testid="pv-1"` …): Bewertung `formatEval(toWhite(...))` und `lineToDisplay(fen, pv, 8)`. Tippen → erster Zug der Linie wird gespielt. Über den Linien die Zeile „Beste Antwort: {display}“ (`data-testid="best-reply"`), das ist der „Was wenn“-Kern.
 6. Zugliste (`div.moves`, waagerecht scrollbar): `tree.line()` als Knöpfe mit Nummern, aktueller Zug hervorgehoben, Tippen → `goTo`. Ist `current` in einer Nebenvariante: Hinweis „Nebenvariante“ und Knopf „Zur Hauptlinie“ (`data-action="to-mainline"` → `goTo(mainlineNodeAt(current))`). Gibt es am aktuellen Knoten Geschwister: „Auch möglich: …“ als Knöpfe.
 7. Navigationsleiste: ⏮ ◀ ▶ ⏭ (`data-action="start|back|forward|end"`), „KI-Zug“ (`data-action="engine-move"` spielt Zug 1 der ersten Linie).
-8. Eingabefeld „Zug eingeben (z. B. SG5)“ (`input[data-testid="move-input"]`, `enterkeyhint="go"`, `autocapitalize="characters"`, `autocomplete="off"`) mit Knopf „Ziehen“. `parseMoveInput`: `move` → spielen und Feld leeren; `ambiguous` → Auswahlknöpfe darunter; `invalid` → „Zug nicht möglich“ (`data-testid="input-error"`).
+8. Eingabefeld „Zug eingeben (z. B. SG5)“ (`input[data-testid="move-input"]`, `enterkeyhint="go"`, `autocapitalize="off"`, `autocomplete="off"`) mit Knopf „Ziehen“. `parseMoveInput`: `move` → spielen und Feld leeren; `ambiguous` → Auswahlknöpfe darunter; `invalid` → „Zug nicht möglich“ (`data-testid="input-error"`).
 
 **Verhalten:**
 - Nach jeder Stellungsänderung: Brett aktualisieren, Eingabe-Auswahl leeren, `engine.analyze(current.fen, 18, update)`. Zwischenstände aktualisieren Balken, Einschätzung, Linien und Pfeile; ein Ergebnis wird nur angezeigt, wenn es zur aktuell angezeigten FEN gehört.
