@@ -1,6 +1,6 @@
 import { Chess } from 'chess.js';
 import type { MoveNode, MoveTree } from '../chess/moveTree';
-import { lineToDisplay, toDisplaySan, uciToSan } from '../chess/notation';
+import { lineToDisplay, toDisplaySan } from '../chess/notation';
 import type { Square } from '../core/squares';
 import type { BoardArrow } from '../board/board';
 import type { EngineLine } from '../engine/engineClient';
@@ -23,11 +23,10 @@ export interface EvalView {
   bar: HTMLElement;
   num: HTMLElement;
   status: HTMLElement;
-  best: HTMLElement;
   lines: HTMLElement;
 }
 
-/** Balken, Zahl, Einschätzung, „Beste Antwort“ und die Linien-Knöpfe aus den Engine-Linien. */
+/** Balken, Zahl, Einschätzung und die Linien-Knöpfe aus den Engine-Linien; liefert die Pfeile dazu. */
 export function renderEval(v: EvalView, fen: string, lines: EngineLine[], onPick: (uci: string) => void): BoardArrow[] {
   const stm = sideToMove(fen);
   const top = lines[0];
@@ -35,13 +34,11 @@ export function renderEval(v: EvalView, fen: string, lines: EngineLine[], onPick
   v.bar.style.setProperty('--white', `${share}%`);
   v.num.textContent = top ? formatEval(toWhite(top.score, stm)) : '';
   if (top) v.status.textContent = `${describeEval(toWhite(top.score, stm))} · Tiefe ${top.depth}`;
-  const bestSan = top?.pv[0] ? uciToSan(fen, top.pv[0]) : null;
-  v.best.textContent = bestSan ? `Beste Antwort: ${toDisplaySan(bestSan)}` : '';
   const arrows: BoardArrow[] = [];
   const buttons = lines.slice(0, 3).filter((l) => l.pv.length > 0).map((l, i) => {
     const uci = l.pv[0];
     arrows.push({ from: uci.slice(0, 2) as Square, to: uci.slice(2, 4) as Square, kind: i === 0 ? 'best' : 'alt' });
-    const b = h('button', { class: 'pv-line', type: 'button', 'data-testid': `pv-${i + 1}` },
+    const b = h('button', { class: 'pv-line', type: 'button', 'data-testid': `pv-${i + 1}`, 'data-close-sheet': '' },
       h('span', { class: 'pv-eval' }, formatEval(toWhite(l.score, stm))),
       h('span', { class: 'pv-moves' }, lineToDisplay(fen, l.pv, 8)));
     b.addEventListener('click', () => onPick(uci));
@@ -51,12 +48,20 @@ export function renderEval(v: EvalView, fen: string, lines: EngineLine[], onPick
   return arrows;
 }
 
+/** Roter Pfeil der Widerlegung obenauf; ein gleicher grüner oder blauer Pfeil fällt weg. */
+export function withThreat(arrows: BoardArrow[], threat: { from: Square; to: Square } | null | undefined): BoardArrow[] {
+  if (!threat) return arrows;
+  return [
+    ...arrows.filter((a) => a.from !== threat.from || a.to !== threat.to),
+    { from: threat.from, to: threat.to, kind: 'threat' },
+  ];
+}
+
 /** Zustand ohne Linien: Text in der Einschätzung, Balken neutral (bzw. beim Matt beim Sieger). */
 export function renderEvalMessage(v: EvalView, text: string, share = 50, num = ''): void {
   v.bar.style.setProperty('--white', `${share}%`);
   v.num.textContent = num;
   v.status.textContent = text;
-  v.best.textContent = '';
   v.lines.replaceChildren();
 }
 
@@ -84,7 +89,7 @@ export function renderMoveList(container: HTMLElement, tree: MoveTree, onGo: (n:
   else container.scrollLeft = 0;
 }
 
-/** Kontextzeile unter der Eingabe: Fehler, Auswahl oder „Auch möglich: …“. */
+/** Kontextzeile über der Eingabe: Fehler, Auswahl oder „Auch möglich: …“. */
 export function renderContext(
   container: HTMLElement,
   s: { error: boolean; options: { uci: string; display: string }[]; siblings: MoveNode[] },

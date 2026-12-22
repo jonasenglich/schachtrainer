@@ -1,0 +1,136 @@
+/* Erklärfeld unter dem Brett. Feste Höhe, damit nichts springt; längerer Text scrollt im Feld.
+   Andere Bildschirme setzen bei Bedarf --explain-height. */
+.explain {
+  position: relative;
+  width: 100%;
+  height: var(--explain-height, 164px);
+  box-sizing: border-box;
+  flex: none;
+  outline: none;
+}
+.explain-body {
+  height: 100%;
+  box-sizing: border-box;
+  padding: 6px 8px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  /* Schatten unten, solange noch Text folgt (iOS zeigt keinen Rollbalken). */
+  background:
+    linear-gradient(#1f2328, #1f2328) center bottom / 100% 14px no-repeat local,
+    linear-gradient(to top, rgba(159, 212, 138, 0.45), transparent) center bottom / 100% 10px no-repeat scroll;
+}
+.explain-more { position: absolute; top: 4px; right: 8px; }
+.explain-more:disabled { display: none; }
+.explain-head {
+  min-height: 42px;
+  margin-right: 88px; /* Platz für „Mehr“ */
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.explain-head:empty { display: none; }
+.explain-head:empty + .explain-text { min-height: 42px; margin-right: 88px; }
+.explain-text { margin: 0; font-size: 15px; line-height: 20px; overflow-wrap: break-word; }
+.explain-move { font-size: 17px; font-weight: 700; }
+.explain-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 10px;
+  color: #fff;
+  background: #343a42;
+  font-size: 15px;
+  line-height: 18px;
+  font-weight: 700;
+}
+.explain-mark { flex: none; font-weight: 800; }
+.explain-badge.best { background: #1f7a3a; }
+.explain-badge.good { background: #4a7c3a; }
+.explain-badge.inaccuracy { background: #f5c518; color: #1c1c1c; }
+.explain-badge.mistake { background: #b8500b; }
+.explain-badge.blunder { background: #b3261e; }
+.explain-reply p { margin: 6px 0 0; font-size: 14px; line-height: 18px; font-weight: 700; color: #9fd48a; }
+.explain-play {
+  width: 100%;
+  min-height: 44px;
+  margin-top: 6px;
+  padding: 4px 10px;
+  border: 1px solid #4a7c3a;
+  border-radius: 10px;
+  background: #263024;
+  color: #b5e3a3;
+  font-size: 14px;
+  line-height: 18px;
+  font-weight: 700;
+  text-align: left;
+}
+.explain-play:active { background: #35502c; }
+
+/* ---------- Ausführliches Blatt ---------- */
+.explain-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000; /* unter dem Umwandlungsdialog (2000) */
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  cursor: pointer; /* iOS meldet Tipps neben das Blatt sonst nicht zuverlässig */
+}
+.explain-sheet {
+  width: 100%;
+  max-width: 640px;
+  max-height: 55dvh;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  border-radius: 16px 16px 0 0;
+  background: #2b3036;
+  color: #f2f2f2;
+  box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.6);
+  cursor: auto;
+}
+.explain-sheet-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid #3d444c;
+}
+.explain-sheet-head h2 { margin: 0; font-size: 18px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.explain-sheet-head .btn { flex: none; background: #3d444c; }
+.explain-sheet-body {
+  flex: 1;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px 12px calc(16px + env(safe-area-inset-bottom));
+  font-size: 16px;
+  line-height: 23px;
+  overflow-wrap: break-word;
+}
+.explain-sheet-body h3 { margin: 14px 0 4px; font-size: 15px; color: #b9c0c9; }
+.explain-sheet-body p { margin: 4px 0; }
+.explain-sheet-body ol { margin: 4px 0; padding-left: 24px; }
+.explain-sheet-body li { margin: 4px 0; }
+.explain-sheet-body dl { margin: 0; }
+.explain-sheet-body dt { margin-top: 6px; font-weight: 700; }
+.explain-sheet-body dd { margin: 0 0 6px; }
+.explain-sheet-body .explain-play { font-size: 16px; }
+
+/* KI-Linien der Analyse im Blatt: volle Zugfolge statt „…“ */
+.explain-sheet .status { font-size: 14px; color: #b9c0c9; }
+.explain-sheet .lines { height: auto; }
+.explain-sheet .pv-line { height: auto; min-height: 44px; padding: 6px 0; border-top-color: #3d444c; }
+.explain-sheet .pv-moves { white-space: normal; }
+
+.explain-note { margin: 6px 0 0; font-size: 15px; line-height: 20px; font-weight: 700; }
+.explain-note:empty { display: none; }
+
+/* Drohung: rot und gestrichelt (Farbe ist nicht das einzige Signal) */
+svg.arrows .arrow.threat line { stroke: #d93025; stroke-width: 0.2; stroke-dasharray: 0.3 0.12; }
+svg.arrows .arrow.threat polygon { fill: #d93025; }

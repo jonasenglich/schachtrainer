@@ -1,0 +1,59 @@
+/* Eröffnung üben. Höhen ohne Brett: Kopf 44 + Meldung 64 + Knöpfe 52 + Erklärfeld 164 = 324. */
+.screen.practice {
+  --chrome-height: calc(324px + env(safe-area-inset-top) + env(safe-area-inset-bottom));
+  /* Mindestens 352px (44px je Feld); bei niedrigem Fenster scrollt die Seite senkrecht. */
+  --board-size: min(100vw, max(352px, calc(100dvh - var(--chrome-height))));
+}
+.practice > * { flex: none; }
+.practice .topbar { height: 44px; }
+.practice .topbar .back { flex: none; }
+.practice .topbar-title { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.practice-head {
+  width: 100%;
+  height: 64px;
+  box-sizing: border-box;
+  padding: 2px 12px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.practice-status {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-size: 16px;
+  line-height: 20px;
+  font-weight: 700;
+}
+.practice-name { font-size: 13px; line-height: 18px; color: #b9c0c9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.practice-name:empty { display: none; }
+.practice-actions {
+  width: 100%;
+  min-height: 52px;
+  box-sizing: border-box;
+  padding: 4px 8px;
+  display: flex;
+  gap: 6px;
+}
+.practice-actions .btn { flex: 1 1 auto; padding: 0 8px; font-size: 15px; white-space: nowrap; }
+.practice-actions .btn:disabled { opacity: 0.4; }
+.practice-actions [data-action="retry"], .practice-actions [data-action="again"] { background: #4a7c3a; }
+.practice-below { width: 100%; }
+.practice-result { padding: 4px 12px 16px; }
+.practice-result h2 { margin: 4px 0; font-size: 20px; }
+.practice-result p { margin: 4px 0 8px; font-size: 15px; line-height: 20px; }
+.practice-row {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  margin-bottom: 6px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 10px;
+  background: #343a42;
+  color: #fff;
+  font-size: 16px;
+  text-align: left;
+}
+.practice-row[aria-pressed="true"] { background: #4a7c3a; }

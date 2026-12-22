@@ -1,17 +1,23 @@
-import { Chess } from 'chess.js';
 import { createBoard, type Board } from '../board/board';
 import { createMoveInput, type MoveInput } from '../board/moveInput';
 import { MoveTree, type MoveNode } from '../chess/moveTree';
-import { parseMoveInput } from '../chess/notation';
+import { parseMoveInput, toDisplaySan } from '../chess/notation';
 import { placementFromFen, START_FEN } from '../core/fen';
 import type { Square } from '../core/squares';
+import { createAnalyst, type Analyst } from '../engine/analyst';
 import { createBrowserEngine } from '../engine/browserEngine';
-import type { EngineClient, EngineLine } from '../engine/engineClient';
+import type { EngineClient } from '../engine/engineClient';
+import { describeEval, toWhite } from '../engine/evalText';
+import type { PositionAnalysis } from '../explain/types';
+import { loadBook, type OpeningBook } from '../openings/book';
 import { loadSettings } from '../settings';
+import { inspectNode, plainSuggestion, type NodeInsight } from './analysisExplain';
 import {
-  gameOverText, renderContext, renderEval, renderEvalMessage, renderMoveList, type EvalView,
+  gameOverText, renderContext, renderEval, renderEvalMessage, renderMoveList, sideToMove, withThreat,
 } from './analysisParts';
-import { h, topbar } from './dom';
+import { buildTree, isValidFen } from './analysisPosition';
+import { createAnalysisView } from './analysisView';
+import { createExplainPanel, type ExplainPanel } from './explainPanel';
 import { openPromotionDialog } from './promotionDialog';
 import type { Go, Screen } from './router';
 
@@ -21,42 +27,30 @@ const nextFrame: Schedule = (cb) => {
   if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => cb());
   else setTimeout(cb, 16);
 };
-const DEPTH = 18;
-
-/**
- * Gültig für chess.js und das Brett, und die Seite, die NICHT am Zug ist, steht nicht im Schach
- * (chess.js erlaubt das, Stockfish bricht dabei ab).
- */
-function isValidFen(fen: string): boolean {
-  try {
-    const f = new Chess(fen).fen().split(' ');
-    placementFromFen(fen);
-    f[1] = f[1] === 'w' ? 'b' : 'w';
-    f[3] = '-';
-    return !new Chess(f.join(' ')).isCheck();
-  } catch {
-    return false;
-  }
-}
-
-function makeTree(fen?: string): MoveTree {
-  return new MoveTree(fen && isValidFen(fen) ? fen : START_FEN);
-}
+const NOTHING: NodeInsight = { analysis: null, explanation: null, suggestion: null };
 
 export function analysisScreen(
   go: Go,
-  params?: { fen?: string },
+  params?: { fen?: string; moves?: string[] },
   createEngine: () => EngineClient = createBrowserEngine,
   schedule: Schedule = nextFrame,
 ): Screen {
   let el: HTMLElement | null = null;
   let board: Board | null = null;
+  let panel: ExplainPanel | null = null;
   let engine: EngineClient | null = null;
+  let analyst: Analyst | null = null;
   let engineState: 'starting' | 'ready' | 'failed' = 'starting';
   let unmounted = false;
-  let tree = makeTree(params?.fen);
+  let book: OpeningBook | null = null;
+  let tree = buildTree(params);
   let over: string | null = null;
-  let lines: EngineLine[] = [];
+  /** Fertige Ergebnisse zur aktuellen Stellung. */
+  let insight = NOTHING;
+  /** Zwischenstand; zählt nur, bis das erste fertige Ergebnis da ist. */
+  let interim: PositionAnalysis | null = null;
+  let finished = false;
+  let focusId = 0;
   let renderQueued = false;
   let inputError = false;
   let options: { uci: string; display: string }[] = [];
@@ -65,62 +59,23 @@ export function analysisScreen(
     mount(root) {
       const settings = loadSettings();
       let orientation = settings.orientation;
-      const btn = (action: string, label: string, extra: Record<string, string> = {}) =>
-        h('button', { class: 'btn', type: 'button', 'data-action': action, ...extra }, label);
-
-      // 1. Kopfzeile mit Drehen und Menü
-      const header = topbar(go, 'Analyse');
-      const flip = btn('flip', 'Drehen');
-      const more = btn('more', '⋯', { 'aria-label': 'Weitere Aktionen', 'aria-haspopup': 'menu', 'aria-expanded': 'false' });
-      const newStart = btn('new-start', 'Neue Stellung (Grundstellung)', { role: 'menuitem' });
-      const enterFen = btn('enter-fen', 'Stellung eingeben (FEN)', { role: 'menuitem' });
-      const menu = h('div', { class: 'menu', role: 'menu', hidden: '' }, newStart, enterFen);
-      header.append(h('span', { class: 'spacer' }), flip, more, menu);
-
-      // 2. Balken mit Zahl
-      const view: EvalView = {
-        bar: h('div', { class: 'evalbar', 'aria-hidden': 'true' }),
-        num: h('span', { class: 'evalnum', 'data-testid': 'eval' }),
-        status: h('div', { class: 'status', 'data-testid': 'status' }),
-        best: h('div', { class: 'best-reply', 'data-testid': 'best-reply' }),
-        lines: h('div', { class: 'lines' }),
-      };
-      // 3. Brett
-      const holder = h('div', { class: 'board-holder' });
-      // 6. Zugliste mit Nebenvarianten-Hinweis
-      const movesEl = h('div', { class: 'moves' });
-      const variation = h('div', { class: 'variation' });
-      const toMain = btn('to-mainline', 'Zur Hauptlinie');
-      const varHint = h('span', { class: 'var-hint' }, 'Nebenvariante');
-      // 7. Navigation
-      const navStart = btn('start', '⏮', { 'aria-label': 'Zum Anfang' });
-      const navBack = btn('back', '◀', { 'aria-label': 'Zurück' });
-      const navFwd = btn('forward', '▶', { 'aria-label': 'Vor' });
-      const navEnd = btn('end', '⏭', { 'aria-label': 'Zum Ende' });
-      const engineMove = btn('engine-move', 'KI-Zug');
-      // 8. Eingabe und Kontextzeile (Fehler, Auswahl, „Auch möglich“)
-      const input = h('input', {
-        class: 'move-input', type: 'text', 'data-testid': 'move-input', placeholder: 'Zug eingeben (z. B. SG5)',
-        enterkeyhint: 'go', autocapitalize: 'off', autocomplete: 'off', autocorrect: 'off', spellcheck: 'false',
-        'aria-label': 'Zug eingeben',
+      const v = createAnalysisView(go);
+      const { input } = v;
+      el = v.el;
+      const p = createExplainPanel({
+        sheetRoot: v.el, note: v.note, extra: v.engineSection,
+        onPlay: (uci, kind) => {
+          const node = tree.current;
+          if (kind === 'better' && node.parent) tree.goTo(node.parent); // an die Stelle des gespielten Zuges
+          if (tree.play(uci)) update();
+          else tree.goTo(node);
+        },
       });
-      const playInput = btn('play-input', 'Ziehen');
-      const context = h('div', { class: 'context', 'aria-live': 'polite' });
+      panel = p;
+      v.assemble(p.el);
+      root.append(v.el);
 
-      const screenEl = h('div', { class: 'screen analysis' },
-        header,
-        h('div', { class: 'evalrow' }, view.bar, view.num),
-        holder,
-        h('div', { class: 'info' }, view.status, view.best),
-        view.lines,
-        h('div', { class: 'moves-row' }, movesEl, variation),
-        h('div', { class: 'nav' }, navStart, navBack, navFwd, navEnd, engineMove),
-        context, // über der Eingabe, damit die iOS-Tastatur Fehler und Auswahl nicht verdeckt
-        h('div', { class: 'input-row' }, input, playInput));
-      el = screenEl;
-      root.append(screenEl);
-
-      const b = createBoard(holder, {
+      const b = createBoard(v.holder, {
         orientation, showLabels: settings.showLabels, placement: placementFromFen(tree.current.fen),
         onSquareTap: (sq) => moveInput.onTap(sq),
         onDragMove: (from, to) => moveInput.onDrag(from, to),
@@ -131,7 +86,7 @@ export function analysisScreen(
         board: b,
         getFen: () => tree.current.fen,
         onMove: (uci) => play(uci),
-        choosePromotion: (color) => (unmounted ? Promise.resolve(null) : openPromotionDialog(screenEl, color)),
+        choosePromotion: (color) => (unmounted ? Promise.resolve(null) : openPromotionDialog(v.el, color)),
       });
 
       function play(uci: string): void {
@@ -153,55 +108,77 @@ export function analysisScreen(
         update();
       }
 
-      function renderEngine(): void {
+      /** Text ohne Erklärung: Spielende, Zustand der KI oder die nüchterne Einschätzung. */
+      function neutralText(): string {
+        if (over) return over;
+        if (engineState === 'failed') return 'KI nicht verfügbar';
+        if (engineState === 'starting') return 'KI startet …';
+        const top = insight.analysis?.lines[0];
+        const waiting = !!tree.current.parent && !finished; // die Erklärung kommt noch
+        return top && !waiting ? describeEval(toWhite(top.score, sideToMove(tree.current.fen))) : 'KI rechnet …';
+      }
+      function render(): void {
         if (unmounted || !board) return;
+        const node = tree.current;
+        const lines = over ? [] : (insight.analysis ?? interim)?.lines ?? [];
         let arrows: ReturnType<typeof renderEval> = [];
         if (over) {
           const mate = over.startsWith('Schachmatt');
           const whiteWins = over.endsWith('Weiß gewinnt');
-          renderEvalMessage(view, over, mate ? (whiteWins ? 100 : 0) : 50, mate ? (whiteWins ? '1–0' : '0–1') : '½–½');
-        } else if (engineState === 'failed') {
-          renderEvalMessage(view, 'KI nicht verfügbar');
-        } else if (engineState === 'starting') {
-          renderEvalMessage(view, 'KI startet …');
-        } else if (lines.length === 0) {
-          renderEvalMessage(view, 'KI rechnet …');
+          renderEvalMessage(v.evalView, over, mate ? (whiteWins ? 100 : 0) : 50, mate ? (whiteWins ? '1–0' : '0–1') : '½–½');
+        } else if (lines.length > 0) {
+          arrows = renderEval(v.evalView, node.fen, lines, play);
         } else {
-          arrows = renderEval(view, tree.current.fen, lines, play);
+          renderEvalMessage(v.evalView, neutralText());
         }
-        board.setArrows(arrows);
-        engineMove.disabled = !(lines[0]?.pv.length);
+        const e = insight.explanation;
+        board.setArrows(withThreat(arrows, e?.threat));
+        if (e) p.setExplanation(toDisplaySan(node.san), e);
+        else p.setMessage(neutralText());
+        v.note.textContent = e ? over ?? (engineState === 'failed' ? 'KI nicht verfügbar' : '') : '';
+        p.setSuggestion(insight.suggestion ?? plainSuggestion(node.fen, lines));
+        v.engineMove.disabled = !lines[0]?.pv.length;
+      }
+      /** Fertige Ergebnisse neu auswerten und zeichnen. */
+      function refresh(): void {
+        if (unmounted) return;
+        insight = analyst ? inspectNode(tree.current, over !== null, analyst, book, settings.explainLevel) : NOTHING;
+        render();
       }
       function queueRender(): void {
         if (renderQueued) return;
         renderQueued = true;
-        schedule(() => { renderQueued = false; renderEngine(); });
+        schedule(() => { renderQueued = false; render(); });
       }
       function engineFailed(): void {
         if (unmounted) return;
         engineState = 'failed';
         try { engine?.dispose(); } catch { /* schon weg */ }
         engine = null;
-        lines = [];
-        renderEngine();
+        interim = null;
+        refresh();
       }
       function requestAnalysis(): void {
-        if (!engine || engineState !== 'ready') return;
-        if (over) { void engine.stop().catch(() => {}); return; }
-        const fen = tree.current.fen;
-        engine.analyze(fen, DEPTH, (ls) => {
-          if (unmounted || fen !== tree.current.fen) return; // veraltet
-          lines = ls;
-          queueRender();
-        }).then((res) => {
-          if (unmounted || res === null || fen !== tree.current.fen) return;
-          lines = res;
-          renderEngine();
+        const id = ++focusId;
+        if (!analyst || engineState !== 'ready') return;
+        const node = tree.current;
+        const fens = over ? [] : [node.fen];
+        if (node.parent) fens.push(node.parent.fen); // für den Vergleich vorher/nachher
+        if (fens.length === 0) { void analyst.stop().catch(() => {}); return; }
+        const stale = () => unmounted || id !== focusId;
+        analyst.focus(fens, (a, done) => {
+          if (stale()) return;
+          if (done) refresh();
+          else if (a.fen === node.fen && !insight.analysis) { interim = a; queueRender(); }
+        }).then(() => {
+          if (stale()) return;
+          finished = true;
+          refresh();
         }, () => engineFailed());
       }
 
       function renderCtx(): void {
-        renderContext(context, { error: inputError, options, siblings: tree.siblings(tree.current) },
+        renderContext(v.context, { error: inputError, options, siblings: tree.siblings(tree.current) },
           (uci) => { input.blur(); play(uci); }, goTo);
       }
       function clearInputState(): void {
@@ -233,59 +210,58 @@ export function analysisScreen(
           board.highlight(node.uci.slice(2, 4) as Square, 'lastmove');
         }
         over = gameOverText(node.fen);
-        lines = [];
+        interim = null;
+        finished = false;
         input.value = ''; // kein alter Text gegen die neue Stellung
         inputError = false;
         options = [];
-        renderMoveList(movesEl, tree, goTo);
-        variation.replaceChildren(...(tree.isMainline(node) ? [] : [varHint, toMain]));
+        renderMoveList(v.moves, tree, goTo);
+        v.variation.replaceChildren(...(tree.isMainline(node) ? [] : [v.varHint, v.toMain]));
         renderCtx();
-        navStart.disabled = navBack.disabled = !node.parent;
-        navFwd.disabled = navEnd.disabled = node.children.length === 0;
-        renderEngine();
+        v.navStart.disabled = v.navBack.disabled = !node.parent;
+        v.navFwd.disabled = v.navEnd.disabled = node.children.length === 0;
+        refresh();
         requestAnalysis();
       }
 
       // Bedienung
-      const closeMenu = () => { menu.hidden = true; more.setAttribute('aria-expanded', 'false'); };
-      more.addEventListener('click', () => {
-        menu.hidden = !menu.hidden;
-        more.setAttribute('aria-expanded', String(!menu.hidden));
-      });
-      screenEl.addEventListener('click', (e) => {
-        const t = e.target as Node;
-        if (!menu.hidden && !menu.contains(t) && !more.contains(t)) closeMenu();
-      });
-      newStart.addEventListener('click', () => { closeMenu(); rebuild(START_FEN); });
-      enterFen.addEventListener('click', () => {
-        closeMenu();
+      v.newStart.addEventListener('click', () => { v.closeMenu(); rebuild(START_FEN); });
+      v.enterFen.addEventListener('click', () => {
+        v.closeMenu();
         const raw = window.prompt('Stellung als FEN eingeben:', tree.current.fen);
         if (raw === null || raw.trim() === '') return;
         const fen = raw.trim().replace(/\s+/g, ' ');
         if (!isValidFen(fen)) { window.alert('Diese Stellung ist ungültig.'); return; }
         rebuild(fen);
       });
-      flip.addEventListener('click', () => {
+      v.flip.addEventListener('click', () => {
         orientation = orientation === 'white' ? 'black' : 'white';
         board?.setOrientation(orientation);
       });
-      toMain.addEventListener('click', () => goTo(tree.mainlineNodeAt(tree.current)));
-      navStart.addEventListener('click', () => navigate(() => tree.toStart()));
-      navBack.addEventListener('click', () => navigate(() => tree.back()));
-      navFwd.addEventListener('click', () => navigate(() => tree.forward()));
-      navEnd.addEventListener('click', () => navigate(() => tree.toEnd()));
-      engineMove.addEventListener('click', () => { const uci = lines[0]?.pv[0]; if (uci) play(uci); });
+      v.toMain.addEventListener('click', () => goTo(tree.mainlineNodeAt(tree.current)));
+      v.navStart.addEventListener('click', () => navigate(() => tree.toStart()));
+      v.navBack.addEventListener('click', () => navigate(() => tree.back()));
+      v.navFwd.addEventListener('click', () => navigate(() => tree.forward()));
+      v.navEnd.addEventListener('click', () => navigate(() => tree.toEnd()));
+      v.engineMove.addEventListener('click', () => {
+        const uci = (insight.analysis ?? interim)?.lines[0]?.pv[0];
+        if (uci) play(uci);
+      });
       input.addEventListener('input', clearInputState);
       input.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') { e.preventDefault(); submitInput(); }
       });
-      playInput.addEventListener('click', submitInput);
+      v.playInput.addEventListener('click', submitInput);
 
       update();
+
+      // Theorie kommt nach, sobald das Buch geladen ist; ohne Buch geht alles andere weiter.
+      Promise.resolve().then(loadBook).then((loaded) => { book = loaded; refresh(); }).catch(() => {});
 
       // Engine starten; schlägt das fehl, bleibt alles andere bedienbar.
       try {
         engine = createEngine();
+        analyst = createAnalyst(engine);
       } catch {
         engineFailed();
         return;
@@ -293,14 +269,17 @@ export function analysisScreen(
       engine.init().then(() => {
         if (unmounted) return;
         engineState = 'ready';
-        renderEngine();
+        refresh();
         requestAnalysis(); // die dann aktuelle Stellung
       }, () => engineFailed());
     },
     unmount() {
       unmounted = true;
+      panel?.destroy();
+      panel = null;
       try { engine?.dispose(); } catch { /* schon weg */ }
       engine = null;
+      analyst = null;
       board?.destroy();
       board = null;
       el?.querySelectorAll('.promotion-overlay').forEach((o) => o.remove());

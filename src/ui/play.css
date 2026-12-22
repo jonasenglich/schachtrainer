@@ -1,0 +1,59 @@
+/* Gegen die KI. Feste Zeilen: Kopf 44 + Status 44 + Knöpfe 52 + Umschalter 48 + Erklärfeld ~130 + Zugliste 44
+   ≤ 400 wie im Analysebildschirm, damit das Brett gleich groß ist. */
+.screen.play {
+  --chrome-height: calc(400px + env(safe-area-inset-top) + env(safe-area-inset-bottom));
+  --board-size: min(100vw, max(352px, calc(100dvh - var(--chrome-height))));
+}
+.play > * { width: 100%; box-sizing: border-box; flex: none; }
+.play > .board-holder { width: var(--board-size); }
+.play [hidden] { display: none; }
+.play .topbar { height: 44px; }
+.play-level { margin-left: auto; padding-right: 8px; font-size: 14px; color: #aab; white-space: nowrap; }
+.play .btn:disabled { opacity: 0.4; }
+
+.play-status { min-height: 44px; padding: 2px 10px; display: flex; align-items: center; gap: 8px; }
+.play-status-text { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 15px; line-height: 18px; }
+.play-status-text span { font-size: 13px; line-height: 16px; color: #c9ced6; }
+.play-status .btn { flex: none; background: #2e6b3f; }
+
+.play-actions { display: flex; gap: 6px; padding: 4px 8px; }
+.play-actions .btn { flex: 1 1 auto; padding: 0 8px; }
+.play-actions .btn.primary { background: #4a7c3a; font-weight: 700; }
+
+.play-tabs { display: flex; gap: 6px; padding: 2px 8px; }
+.play-tabs .btn { flex: 1; min-width: 0; padding: 0 6px; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.play-tip { margin: 2px 0; padding: 8px 12px; background: #24402b; font-size: 15px; line-height: 20px; }
+.play-tip p { margin: 2px 0 0; }
+
+.play-moves { gap: 10px; }
+.play-mv { flex: none; font-size: 15px; white-space: nowrap; color: #c9ced6; }
+.play-mv.current { color: #fff; font-weight: 700; }
+
+/* Auswahl vor der Partie */
+.play-setup { display: flex; flex-direction: column; }
+.play-setup .group { padding: 6px 12px; }
+.play-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.play-choices.color { grid-template-columns: 1fr 1fr 1fr; }
+.play-choice, .play-resume {
+  min-height: 44px;
+  min-width: 0;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: #343a42;
+  color: #fff;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  text-align: left;
+  font-size: 16px;
+}
+.play-choices.color .play-choice, .play-choices.explain .play-choice { text-align: center; align-items: center; }
+.play-choice small, .play-resume small { font-size: 13px; line-height: 16px; opacity: 0.85; }
+.play-choice[aria-pressed="true"] { background: #4a7c3a; }
+.play-resume { margin: 4px 12px 6px; min-height: 56px; background: #2f5f8f; }
+.play-opening { margin: 4px 12px; font-size: 15px; line-height: 20px; overflow-wrap: anywhere; }
+.play-start-row { padding: 10px 12px 16px; display: flex; flex-direction: column; gap: 6px; text-align: center; }
+.play-start-row small { font-size: 13px; color: #aab; }
+.play-start { min-height: 52px; border: 0; border-radius: 12px; background: #4a7c3a; color: #fff; font-size: 18px; font-weight: 700; }

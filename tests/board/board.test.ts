@@ -76,6 +76,14 @@ test('setArrows creates one overlay with one arrow per entry, [] clears', () => 
   expect(c.querySelectorAll('svg.arrows .arrow')).toHaveLength(0);
 });
 
+test('threat arrow has its own class and keeps the given order (last on top)', () => {
+  const c = document.createElement('div');
+  const b = createBoard(c, { orientation: 'white', showLabels: true });
+  b.setArrows([{ from: 'e2', to: 'e4', kind: 'best' }, { from: 'd8', to: 'h4', kind: 'threat' }]);
+  const kinds = [...c.querySelectorAll('svg.arrows .arrow')].map((a) => a.getAttribute('class'));
+  expect(kinds).toEqual(['arrow best', 'arrow threat']);
+});
+
 test('arrow coordinates respect orientation', () => {
   const c = document.createElement('div');
   const b = createBoard(c, { orientation: 'white', showLabels: true });
